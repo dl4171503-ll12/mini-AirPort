@@ -8,6 +8,8 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
+首次加载需要下载约 12 MB 资源。网络慢时可[下载离线网页](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件，直接使用本地资源。
+
 ## 下载与选版
 
 **建议优先下载桌面版游玩。** 鼠标和大屏幕更方便精确放置廊桥、调整指廊和规划滑行路线。五个直装包均可在 [GitHub Releases](https://github.com/dl4171503-ll12/mini-AirPort/releases/latest) 下载。只需选择与你的电脑匹配的一个。

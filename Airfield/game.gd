@@ -1,0 +1,4729 @@
+extends Node2D
+
+const INK=Color("23374b")
+const ROAD=Color("7e8b93")
+const LIGHT=Color("fffef7")
+const SAND=Color("e6dfce")
+const SKY=Color("3284c7")
+const CORAL=Color("df6144")
+const HONEY=Color("f9b444")
+const GRAY=Color("78838c")
+const SHADE=Color(0.10,0.15,0.20,0.13)
+const WALL=Color("b74f3a")
+const MILES=[300,500,1000,3000,6000,10000,15000,50000,100000]
+const CAPS=[50,150,200,300,450]
+const TIMES=[30,35,40,50,65]
+const SPEED=[1,2,4,12]
+const POS=Vector2(720,450)
+const WIDTH=1440
+const STEP=24
+const BOTTOM=830
+var screen="home"
+var city=0
+var site=0
+var mode=0
+var t=0.0
+var clock=0.0
+var day=0.0
+var days=0
+var history=0
+var daily=0
+var pax=0
+var primary=true
+var runway=0
+var second=false
+var shift=0.0
+var dragging_hall=false
+var airport_orientation=0
+var terminal=1
+var facade=0
+var styled=0
+const SERVICES=["rail","ferry","cargo","metro"]
+const LEVELS=[500,1000,1000,3000]
+const PERIOD=[48,60,72,24]
+const LOAD=[160,85,24,95]
+var transit=[false,false,false,false]
+var waiting=[0,0,0,0]
+var carried=[0,0,0,0]
+var hangar=false
+var stored=0
+var parked=0
+var stand_count=3
+var bridges=10
+var stock=50
+var permits=0
+var piers=0
+var extras=[]
+var wings=[]
+var custom={}
+var next_id=1
+var pier=false
+var renew=0
+var speed=0
+var paused=false
+var sound=true
+var graph={}
+var segments=[]
+var undo=[]
+var draw_path=[]
+var tool=""
+var drag=false
+var hover=Vector2.ZERO
+var planes=[]
+var gates={}
+var cooldown=[0.0,0.0]
+var demand=0.0
+var pending=0
+var spawn_id=0
+var block_count=0
+var lose=false
+var lesson=0
+var pts={}
+var locale_font:Font
+var maptex
+var fieldtex
+var hits=[]
+var flash=""
+var flash_timer=0.0
+var sounds={}
+var voices=[]
+var hum
+var check=false
+var savefile="user://airport_v3.save"
+var return_to="home"
+var saved=false
+var files=[]
+var previews={}
+var page=0
+var lang=0
+var res=1
+var areas=[]
+const SIZES=[Vector2i(960,600),Vector2i(1200,750),Vector2i(1440,900),Vector2i(1920,1080)]
+const MODES=["normal","extreme","open","creative"]
+var plan=-1
+var sitepos=[Vector2.ZERO,Vector2.ZERO,Vector2.ZERO,Vector2.ZERO]
+var levels=[0,0,0,0]
+var freq=[1,1,1,1]
+var pick=Vector2.ZERO
+var tier=0
+var rate=1
+var coasts
+var bay
+var land
+var cfg=ConfigFile.new()
+var theme=0
+var clock_badge=0.0
+var drag_from=Vector2.ZERO
+var taxi_target=[]
+var home_plane=0.0
+var last_save=0.0
+
+func _ready():
+    locale_font=load("res://Chinese.ttf")
+    pts=JSON.parse_string(FileAccess.get_file_as_string("res://locations.json"))
+    check="--validate" in OS.get_cmdline_user_args() and not OS.get_environment("MINI_AIRPORT_VERIFY_DIR").is_empty()
+    if check: savefile="user://verify-only.save"
+    saved=FileAccess.file_exists(savefile) and not check
+    coasts=JSON.parse_string(FileAccess.get_file_as_string("res://coasts.json"))
+    if not check and cfg.load("user://options.cfg")==OK:
+        lang=cfg.get_value("ui","lang",0)
+        sound=cfg.get_value("ui","sound",true)
+        res=cfg.get_value("ui","size",1)
+        window(cfg.get_value("ui","full",false))
+    setup_audio()
+    home()
+    if check: test_run.call_deferred()
+
+func _exit_tree():
+    for v in voices:
+        v.stop()
+        v.stream=null
+    if hum:
+        hum.stop()
+        hum.stream=null
+    sounds.clear()
+
+func setup_audio():
+    var rng=RandomNumberGenerator.new()
+    rng.seed=44
+    var notes={"tap":[540,760,0.11],"link":[390,650,0.18],"ramp":[210,370,0.32],"bridge":[680,840,0.22],"wheel":[141,108,0.28],"ping":[770,1100,0.45],"reward":[523,1046,0.78],"unload":[330,495,0.31],"warn":[228,171,0.54],"jet":[75,195,1.5],"fly":[168,61,1.15],"day":[440,660,0.65],"undo":[400,215,0.17],"air":[69,69,2.0]}
+    for k in notes:
+        var v=notes[k]
+        var wav=AudioStreamWAV.new()
+        wav.format=AudioStreamWAV.FORMAT_16_BITS
+        wav.mix_rate=22050
+        var buf=PackedByteArray()
+        var n=int(v[2]*22050)
+        buf.resize(n*2)
+        var noise=0.0
+        var ph=0.0
+        for i in range(n):
+            var u=float(i)/n
+            var f=lerpf(v[0],v[1],smoothstep(0.18,0.62,u))
+            ph+=TAU*f/22050.0
+            noise=lerpf(noise,rng.randf_range(-1,1),0.13)
+            var s=sin(ph)+0.27*sin(ph*2.002)+0.14*sin(ph*3)
+            if k in ["jet","fly","air"]:
+                s=0.33*sin(ph)+0.18*sin(ph*1.04)+2.2*noise
+            if k=="reward":s+=sin(ph*1.5)*0.32
+            var gain=sin(PI*u) if k in ["jet","fly"] else minf(1.0,u*16)*pow(1-u,2)
+            if k=="air":gain=0.28+0.12*cos(u*TAU)
+            buf.encode_s16(i*2,int(clampf(gain*s*7600,-32000,32000)))
+        wav.data=buf
+        if k=="air":
+            wav.loop_mode=AudioStreamWAV.LOOP_FORWARD
+            wav.loop_end=n
+        sounds[k]=wav
+    for i in 13:
+        var player=AudioStreamPlayer.new()
+        add_child(player)
+        voices.append(player)
+    hum=voices.pop_back()
+    hum.stream=sounds.air
+    hum.volume_db=-34
+    if not check:hum.play()
+
+func cue(key="tap",pitch=1.0):
+    if check or not sound:return
+    for v in voices:
+        if not v.playing:
+            v.stream=sounds[key]
+            v.volume_db=-11 if key not in ["fly","jet"] else -15
+            v.pitch_scale=pitch
+            v.play()
+            break
+
+func notice(key,noise="ping"):
+    flash=key
+    flash_timer=1.8
+    cue(noise)
+
+func reset():
+    eye=MID
+    zoom_level=1.0
+    mirror_id=-1
+    mirror_pick=false
+    pan_drag=false
+    hubs={}
+    hub_kind=0
+    rail_nodes=[]
+    tracks=[]
+    station_seq=1
+    rail_backup=[]
+    transferred=0
+    rail_src=-1
+    roads={}
+    road_paths.clear()
+    end_road()
+    angles={}
+    lengths={}
+    stages={}
+    branches={}
+    editing=-1
+    gesture=-1
+    saved_editor=[]
+    plan=-1
+    sitepos=[Vector2.ZERO,Vector2.ZERO,Vector2.ZERO,Vector2.ZERO]
+    levels=[0,0,0,0]
+    freq=[1,1,1,1]
+    clock=0.0
+    day=0.0
+    daily=0
+    days=0
+    history=0
+    pax=0
+    axes=[[],[]]
+    sketch=[]
+    edit_strip=-1
+    flanked=false
+    previous_grid={}
+    primary=true
+    runway=0
+    terminal=1
+    shift=0.0
+    dragging_hall=false
+    facade=0
+    styled=0
+    transit=[false,false,false,false]
+    waiting=[0,0,0,0]
+    carried=[0,0,0,0]
+    hangar=false
+    parked=0
+    stored=0
+    stand_count=3
+    gates={}
+    bridges=10
+    stock=50
+    renew=0
+    permits=0
+    piers=0
+    designs={}
+    roots={}
+    mouths={}
+    radial={}
+    chosen=-1
+    spacing=0
+    pads=[]
+    depot=Vector2(1203,664)
+    extras=[]
+    wings=[]
+    manual={}
+    manual_seq=1000000
+    selected_sat=-1
+    pier_origin=Vector2.INF
+    custom={}
+    next_id=1
+    pier=false
+    second=false
+    segments=[]
+    graph={}
+    undo=[]
+    planes=[]
+    pending=0
+    spawn_id=0
+    block_count=0
+    demand=0.1
+    cooldown=[0.0,0.0]
+    lose=false
+    tool=""
+    lesson=0
+    speed=0
+    paused=false
+    drag=false
+    draw_path=[]
+    flash_timer=0.0
+    hits.clear()
+
+func set_site(n):
+    site=n
+    city=int(n/5)
+    fieldtex=load("res://field%d.png"%n)
+    land=fieldtex.get_image()
+    if coastal():bay=load("res://bay%d.png"%site)
+    maptex=load("res://map%d.png"%city)
+
+func home():
+    reset()
+    screen="home"
+    files.clear()
+    previews.clear()
+    page=0
+    if not check or OS.get_environment("MINI_AIRPORT_READ_TEST")=="1":
+        for name in DirAccess.get_files_at("user://"):
+            if not name.begins_with("airport_") or not name.ends_with(".save"):continue
+            var path="user://"+name
+            var file=FileAccess.open(path,FileAccess.READ)
+            if not file or file.get_length()<16:continue
+            var d=file.get_var()
+            if d is Dictionary and d.has_all(["site","mode","segments","planes","gates","history"]) and d.site in range(15) and d.mode in range(4) and not d.get("lose",false):
+                files.append(path)
+                previews[path]=[d.mode,int(d.site/5),Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path)+Time.get_time_zone_from_system().bias*60,true).left(16)]
+        files.sort_custom(func(a,b):return FileAccess.get_modified_time(a)>FileAccess.get_modified_time(b) or (FileAccess.get_modified_time(a)==FileAccess.get_modified_time(b) and a>b))
+    saved=not files.is_empty()
+    if saved:savefile=files[0]
+    set_site(0)
+
+func fresh():
+    if not check:savefile="user://airport_%d.save"%int(Time.get_unix_time_from_system()*1000000)
+    else:savefile="user://verify-only.save"
+
+func map_page(n):
+    if screen!="map": reset()
+    set_site(n*5)
+    screen="map"
+
+func begin(tutorial=false):
+    fresh()
+    reset()
+    if site==5 and not tutorial:
+        axes[0]=[Vector2(222,130),Vector2(222,760)]
+        axes[1]=[Vector2(1350,130),Vector2(1350,760)]
+    screen="play"
+    paused=true
+    lesson=1 if tutorial else 0
+    tool="taxi"
+    cue("day")
+
+func power():
+    if mode==3:return 4
+    var k=0
+    for n in [300,1000,6000,15000]:
+        if history>=n:k+=1
+    return k
+
+func form_count():
+    if mode==3:return 9
+    var k=0
+    for n in MILES:
+        if history>=n:k+=1
+    return k
+
+func stand_pos(i):
+    if i>=stand_count-pads.size():return pads[i-stand_count+pads.size()]
+    if compact_field():return Vector2(840+(i%3)*52,710+int(i/3)*58)
+    if pier:return Vector2(1351+46*(i%2),490+int(i/2)*61)
+    return Vector2((1032 if flanked else 1150)+(i%3)*52,493+int(i/3)*63)
+
+const PLANS=[
+    [[-1,0,1,0]],
+    [[-1,-1,-1,1,1,1]],
+    [[-1,-1,1,-1],[0,-1,0,1]],
+    [[-1,-1,-1,1,1,1,1,-1]],
+    [[-1,-1,1,1],[-1,1,1,-1]],
+    [[-1,-1,0,0,1,-1],[0,0,0,1]],
+    [[-1,-1,-1,1],[1,-1,1,1],[-1,0,1,0]],
+    [[-1,1,1,1],[-.9,1,-.9,-1],[0,1,0,-1],[.9,1,.9,-1]],
+    [[-1,1,0,.48,1,1],[0,.48,0,-.48],[-.78,-1,0,-.48,.78,-1]],
+    [[-1,-.45,0,0,1,-.45],[-.8,.92,0,0,.8,.92],[0,-1.18,0,1.06]]
+]
+var designs={}
+var roots={}
+var chosen=-1
+var spacing=0
+var pads=[]
+var depot=Vector2(1203,664)
+
+func design(b):
+    return designs.get(b.id,[0,0])
+
+func skeleton(p,k,w,h):
+    var lines=[]
+    for row in PLANS[k]:
+        var points=[]
+        for j in range(0,row.size(),2):
+            points.append(p+Vector2(row[j]*w,row[j+1]*h))
+        lines.append(points)
+    return lines
+
+func roof_lines(b):
+    var k=design(b)[0]
+    return skeleton(b.p-Vector2(0,12),k,(b.n*72-18)*span(b),40*span(b) if k!=0 else 0)
+
+func paint_roof(b):
+    if design(b)[0] in [4,9]:
+        radial_art(b)
+        return
+    var k=design(b)[0]
+    var paths=roof_lines(b)
+    var hub=b.p-Vector2(0,12)
+    var light=Color("fafbfa")
+    var beam=Color("a7bbc7")
+    var glass=Color("7794a8")
+    if k in [4,5,8,9]:
+        disk(hub+Vector2(2,5),35,SHADE)
+    for z in 5:
+        for row in paths:
+            var pts2=[]
+            for j in row:pts2.append(j+(Vector2(3,5) if z==0 else Vector2.ZERO))
+            var width=[36,34,30,22,16][z]
+            var tint=[SHADE,INK,light,beam,light][z]
+            stroke(pts2,tint,width)
+            for q in pts2:disk(q,width*.5,tint)
+    for row in paths:
+        for i in range(1,row.size()):
+            var a=row[i-1]
+            var v=row[i]-a
+            var normal=v.normalized().orthogonal()
+            for j in range(6,int(v.length()),12):
+                var c=a+v.normalized()*j
+                line(c-normal*13,c+normal*13,Color("cfdae1"),1.4)
+            dashed(a,row[i],glass,4,8)
+    if k in [4,5,8,9]:
+        disk(hub,31,light)
+        for radius in [13,19,25]:ring(hub,radius,beam,2)
+        disk(hub,10,glass)
+
+
+var radial={}
+func radial_hub(b):
+    return b.p if b.id!=0 else Vector2(b.p.x,496 if flanked and design(b)[0]==9 else (640 if design(b)[0]==9 else 606))
+
+func rays(b):
+    return [-135,-45,45,135] if design(b)[0]==4 else branches.get(b.id,[-204,-147,-90,-33,24])
+
+func radial_slots(b):
+    var center=radial_hub(b)
+    var code=design(b)[0]
+    var d=design(b)[1]
+    var j=0
+    for angle in rays(b):
+        var v=Vector2.from_angle(deg_to_rad(angle))
+        var spread=21 if code==4 else 14
+        var offsets=([0] if d==0 else ([-11,11] if d==1 else [-spread,0,spread]))
+        for offset in offsets:
+            var dir=v.rotated(deg_to_rad(offset))
+            var idx=b.id*100+j
+            if b.id==0 and j>=10:idx+=4
+            var dist=arm_length(b)+(46 if offset==0 else 35)
+            var target=center+dir*dist
+            var source=center+v*(arm_length(b)-(0 if offset==0 else 17))+v.rotated(PI/2)*sign(offset)*12
+            var outer=center+dir*(arm_length(b)+82)
+            var sign_x=1 if dir.x>0 else -1
+            var path=[]
+            if dir.y<-.63:
+                path.append(Vector2(outer.x,spine_y() if code==9 else 416))
+            else:
+                path.append(Vector2(center.x+sign_x*(arm_length(b)+84),spine_y() if code==9 else 416))
+                path.append(Vector2(center.x+sign_x*(arm_length(b)+84),outer.y))
+            path.append(outer)
+            radial[idx]=path
+            roots[idx]=source
+            custom[idx]=target
+            j+=1
+        if span(b)>=1.28 or (code==9 and d==2):
+            for sign_side in [-1,1]:
+                if code==9 and ((angle==rays(b)[0] and sign_side==1) or (angle==rays(b)[-1] and sign_side==-1)):continue
+                if code==9 and span(b)<1.5 and sign_side==1:continue
+                var count=2 if span(b)>=1.7 else 1
+                for m in count:
+                    var idx=b.id*100+j
+                    if b.id==0 and j>=10:idx+=4
+                    var n=v.orthogonal()*sign_side
+                    var along=arm_length(b)-42-m*35
+                    if code==9 and m==1 and sign_side==1:continue
+                    roots[idx]=center+v*along+n*14
+                    custom[idx]=center+v*along+n*(clampf(along*0.54,32,42) if code==9 else 49)
+                    radial[idx]=[center+v*(arm_length(b)+76)+n*68,custom[idx]+n*24]
+                    j+=1
+
+func gate_path(k,reverse=false):
+    var result=spur(k-REMOTE).slice(1,-1) if k>=REMOTE else (radial[k].duplicate() if radial.has(k) else [Vector2(720+shift,474),approach(k)])
+    if reverse:result.reverse()
+    return result
+
+func radial_road(b):
+    var center=radial_hub(b)
+    var y=center.y+86
+    var wide=design(b)[0]==9
+    var loop=racetrack(center.x-25,y,50,50,24) if wide else racetrack(center.x-36,y,72,38,18)
+    for width in [11,7]:
+        var col=LIGHT if width==11 else GRAY
+        stroke([Vector2(center.x,y+(50 if wide else 38)),Vector2(center.x,930)],col,width)
+        stroke(loop,col,width)
+    disk(Vector2(center.x,y+(25 if wide else 19)),12 if wide else 8,Color("acc5a3"))
+
+func radial_art(b):
+    var center=radial_hub(b)
+    var star=design(b)[0]==9
+    var glass=Color("7191a6")
+    var steel=Color("b6c8d3")
+    var snow=Color("fcfcf8")
+    for angle in rays(b):
+        var v=Vector2.from_angle(deg_to_rad(angle))
+        var n=v.orthogonal()
+        var tip=center+v*arm_length(b)
+        for z in 4:
+            var radius=[19,17,15,11][z]
+            var col=[SHADE,INK,snow,steel][z]
+            var a=center+(Vector2(3,4) if z==0 else Vector2.ZERO)
+            var t0=tip+a-center
+            var widen=12 if star else 2
+            poly([a+n*(radius+widen),t0+n*radius,t0-n*radius,a-n*(radius+widen)],col)
+            disk(t0,radius,col)
+        line(center,tip,snow,16)
+        for j in range(36,int(arm_length(b)),11):
+            var r=center+v*j
+            line(r-n*11,r+n*11,Color("cddce2"),1.5)
+        dashed(center+v*34,tip,glass,4,7)
+        disk(tip,6,snow)
+        disk(tip,3,glass)
+    disk(center,43 if star else 33,snow)
+    for j in (10 if star else 8):
+        var u=Vector2.from_angle(j*TAU/(10 if star else 8))
+        line(center+u*16,center+u*(40 if star else 31),steel,2.5)
+    disk(center,23,steel)
+    disk(center,19,snow)
+    disk(center,14,glass)
+    ring(center,9,Color("bedae5"),2)
+
+func roof_slots(b):
+    if design(b)[0] in [4,9]:
+        radial_slots(b)
+        return
+    var k=design(b)[0]
+    var lines=roof_lines(b)
+    var width=(b.n*72-18)*span(b)
+    var count=maxi(5 if mode==3 and k==0 else 2,floori(width*2/[68,50,39][design(b)[1]])+1)
+    for j in count:
+        var x=b.p.x-width+2.0*width*j/(count-1)
+        var best=INF
+        var anchor=b.p
+        for row in lines:
+            for i in range(1,row.size()):
+                var a=row[i-1]
+                var c=row[i]
+                if is_equal_approx(a.x,c.x):a=Vector2(a.x,minf(a.y,c.y))
+                var near=Geometry2D.get_closest_point_to_segment(Vector2(x,b.p.y-100),a,c)
+                if absf(c.x-a.x)>0.1:near=a.lerp(c,clampf((x-a.x)/(c.x-a.x),0,1))
+                var cost=absf(near.x-x)*2+near.y
+                if cost<best:
+                    best=cost
+                    anchor=near
+        var idx=b.id*100+j
+        if b.id==0 and j>=10:idx+=4
+        roots[idx]=anchor
+        custom[idx]=Vector2(x,anchor.y-53)
+
+func bridge_art(p,q):
+    var mid=p.lerp(q,.55)+(q-p).normalized().orthogonal()*5
+    var end=q.move_toward(mid,6)
+    var path=[p,mid,end]
+    stroke(path,INK,4)
+    stroke(path,LIGHT,2)
+    disk(mid,3,INK)
+    disk(mid,1.8,Color('b9c9d0'))
+    disk(end,3,HONEY)
+
+func picker():
+    box(306,108,828,86,35,LIGHT)
+    for k in 10:
+        var p=Vector2(360+k*80,151)
+        var locked=mode!=3 and k>form_count()
+        if chosen==k:disk(p,34,INK)
+        for line_pts in skeleton(p,k,18 if k==4 else 23,18 if k==4 else 16):
+            stroke(line_pts,LIGHT if chosen==k else (GRAY if locked else INK),6)
+        if locked:icon("locked",p+Vector2(20,19),GRAY,.55)
+        hits.append([p,35,"shape"+str(k)])
+    for i in 3:
+        var p=Vector2(638+i*82,232)
+        disk(p,29,SKY if i==spacing else LIGHT)
+        for j in i+2:disk(p+Vector2((j-(i+1)*.5)*11,0),3,LIGHT if i==spacing else INK)
+        hits.append([p,30,"space"+str(i)])
+
+func support_ok(p):
+    var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
+    var r=Rect2(p-size/2,size)
+    if not WORLD.grow(-18).encloses(r):return false
+    if flanked and (r.position.x<strip_x(0)+34 or r.end.x>strip_x(1)-34):return false
+    if not ground(p):return false
+    if terminal and r.intersects(Rect2(666+shift,525,108,260) if compact_field() else Rect2(509+shift,610,422,170)):return false
+    for b in buildings():
+        if r.intersects(footprint(b).grow(40)):return false
+    for k in slot_list():
+        if r.grow(22).has_point(slot_pos(k)):return false
+    for i in stand_count:
+        if r.grow(24).has_point(stand_pos(i)):return false
+    if tool=="pad" and hangar and r.intersects(Rect2(depot-Vector2(54,28),Vector2(108,56))):return false
+    return true
+
+func support_click(p):
+    if not support_ok(p):
+        cue("warn")
+        return
+    if tool=="pad":
+        pads.append(p)
+        stand_count+=1
+    else:
+        depot=p
+        hangar=true
+        tool=""
+    cue("ramp")
+
+var angles={}
+var lengths={}
+var branches={}
+var stages={}
+var editing=-1
+var gesture_start=Vector2.ZERO
+var gesture=-1
+var saved_editor=[]
+var blocked=false
+
+func pivot(b):
+    return radial_hub(b) if design(b)[0] in [4,9] else b.p
+func pose(b):
+    var c=pivot(b)
+    var spin=angles.get(b.id,0.0)
+    return Transform2D(spin,c-c.rotated(spin))
+func hull(b):
+    return pose(b)*footprint(b)
+func span(b):
+    return lengths.get(b.id,1.0)
+func arm_length(b):
+    return 101.0*span(b)
+func focus():
+    for b in buildings():
+        if b.id==editing:return b
+    return {}
+func start_edit():
+    if buildings().is_empty() or (mode!=3 and renew<=0):
+        cue("warn")
+        return
+    paused=true
+    tool="geometry"
+    gesture=-1
+    editing=buildings()[0].id
+    saved_editor=[angles.duplicate(true),lengths.duplicate(true),branches.duplicate(true),terminal,extras.duplicate(true),wings.duplicate(true),designs.duplicate(true)]
+    blocked=false
+
+func cancel_edit():
+    if not saved_editor.is_empty():
+        angles=saved_editor[0]
+        lengths=saved_editor[1]
+        branches=saved_editor[2]
+        terminal=saved_editor[3]
+        extras=saved_editor[4]
+        wings=saved_editor[5]
+        designs=saved_editor[6]
+    refresh_slots()
+    saved_editor=[]
+    tool=""
+    gesture=-1
+
+func international():
+    return history>=100000 and runway==2 and 4 in gates.values() and not stages.is_empty() and stages.values().max()>=6
+
+func finish_edit():
+    var b=focus()
+    if b.is_empty():return
+    roads.erase(str(editing)+"r")
+    roads.erase(str(editing)+"o")
+    if mode!=3:
+        if renew<=0:return
+        renew-=1
+        var stage=stages.get(editing,0)+1
+        stages[editing]=stage
+        if not designs.has(editing):designs[editing]=[0,1]
+        if editing==0:facade=1
+        if stage>1:
+            lengths[editing]=minf(1.85,maxf(span(b),1+.17*(stage-1)))
+            designs[editing][1]=2
+        if stage>=6 and history>=100000:
+            runway=2
+            for k in gates:gates[k]=4
+    saved_editor=[]
+    refresh_slots()
+    for k in gates.keys():
+        if k not in slot_list():gates.erase(k)
+    for a in planes.duplicate():
+        if a.g<REMOTE and (not gates.has(a.g) or gate_owner(a.g)==editing):planes.erase(a)
+    tool=""
+    gesture=-1
+    cue("reward")
+
+func resize_hall(b,f):
+    if not designs.has(b.id):
+        var size=clampi(roundi(1.0+(f-.75)*3.6),1,5)
+        if b.id==0:terminal=size
+        else:b.n=size
+    else:lengths[b.id]=f
+
+func arm_pos(b,i):
+    return pivot(b)+Vector2.from_angle(deg_to_rad(rays(b)[i])+angles.get(b.id,0.0))*arm_length(b)
+
+func twist(p):
+    var b=focus()
+    if b.is_empty():return
+    var c=pivot(b)
+    var a=(p-c).angle()
+    var before=angles.get(b.id,0.0)
+    var radius_before=arm_length(b)
+    var previous_rays=rays(b).duplicate()
+    blocked=false
+    if gesture==10:
+        angles[b.id]=a
+    elif gesture==11:
+        var f=snappedf(lerpf(.75,1.85,clampf((p.x-512)/416,0,1)),.05)
+        if mode!=3:f=minf(f,1+.17*stages.get(b.id,0))
+        resize_hall(b,f)
+    elif gesture>=0 and gesture<5:
+        var f=rad_to_deg(a-angles.get(b.id,0.0))
+        var directions=rays(b).duplicate()
+        for i in directions.size():
+            if i!=gesture and absf(wrapf(directions[i]-f,-180,180))<32:blocked=true
+        if absf(wrapf(90-f,-180,180))<31:blocked=true
+        if not blocked:
+            directions[gesture]=f
+            branches[b.id]=directions
+    for w in wings:
+        if w.owner!=b.id:continue
+        var delta=angles.get(b.id,0.0)-before
+        if w.has("link_from"):
+            w.link_from=c+(w.link_from-c).rotated(delta)
+            continue
+        var root=w.root
+        if w.has("ray") and design(b)[0] in [4,9] and w.ray<rays(b).size() and w.ray<previous_rays.size():
+            delta+=deg_to_rad(rays(b)[w.ray]-previous_rays[w.ray])
+            w.root=c+(root-c).rotated(delta)*arm_length(b)/radius_before
+        else:w.root=c+(root-c).rotated(delta)
+        w.step=w.step.rotated(delta)
+        if w.has("nodes"):
+            for i in w.nodes.size():w.nodes[i]=w.root+(w.nodes[i]-root).rotated(delta)
+        if delta!=0:w.offset=w.get("offset",Vector2(w.side*42,-8)).rotated(delta)
+    refresh_slots()
+
+func arm_at(b,p,tip_only=false):
+    var best=24.0
+    var index=-1
+    for i in 5:
+        var end=arm_pos(b,i)
+        var start=end if tip_only else pivot(b).lerp(end,.42)
+        var d=p.distance_to(Geometry2D.get_closest_point_to_segment(p,start,end)) if not tip_only else p.distance_to(end)
+        if d<best:
+            best=d
+            index=i
+    return index
+
+func edit_press(p):
+    var b=focus()
+    if b.is_empty():return
+    var c=pivot(b)
+    if design(b)[0]==9:
+        var n=arm_at(b,p)
+        if n>=0:
+            gesture=n
+            return
+    for other in buildings():
+        if other.id!=editing and p.distance_to(pivot(other))<32:
+            if mode!=3:
+                var id=other.id
+                cancel_edit()
+                start_edit()
+                editing=id
+            else:editing=other.id
+            return
+    if absf(p.distance_to(c)-radius_of(b))<23:
+        gesture=10
+        twist(p)
+
+func radius_of(b):
+    return arm_length(b)+38 if design(b)[0] in [4,9] else clampf(72*b.n*span(b)+38,105,210)
+
+func edit_ui():
+    var b=focus()
+    if b.is_empty():return
+    var c=pivot(b)
+    var radius=radius_of(b)
+    ring(c,radius,Color(.1,.35,.6,.52),3)
+    var handle=c+Vector2.from_angle(angles.get(b.id,0.0))*radius
+    disk(handle,19,SKY)
+    icon("reset",handle,LIGHT,.65)
+    for other in buildings():
+        if other.id!=editing:plus_icon(pivot(other),19)
+    if design(b)[0]==9:
+        for i in 5:
+            var q=arm_pos(b,i)
+            disk(q,15,CORAL if gesture==i and blocked else HONEY)
+            disk(q,6,LIGHT)
+    painting=false
+    view_pose(Vector2.ZERO)
+    box(448,795,544,66,33,LIGHT)
+    line(Vector2(512,828),Vector2(928,828),SAND,6)
+    var ratio=(span(b)-.75)/1.1 if designs.has(b.id) else (b.n-1)/4.0
+    var node=Vector2(512+416*ratio,828)
+    line(Vector2(512,828),node,SKY,6)
+    disk(node,14,SKY)
+    for n in [-1,1]:line(Vector2(711+238*n,828),Vector2(729+238*n,828),INK,3)
+    line(Vector2(958,819),Vector2(958,837),INK,3)
+    button(Vector2(62,60),"back",30,false,"discard")
+    button(Vector2(1360,60),"confirm",36,true,"apply_edit")
+
+func buildings():
+    var list=[]
+    if terminal>0:list.append({"id":0,"p":Vector2(720+shift,570),"n":terminal})
+    list.append_array(extras)
+    return list
+
+func footprint(b):
+    if design(b)[0] in [4,9]:return Rect2(radial_hub(b)-Vector2(105,105),Vector2(210,180))
+    if design(b)[0]>0:return Rect2(b.p-Vector2(72*b.n,78),Vector2(144*b.n,126))
+    return Rect2(b.p-Vector2(72*b.n,23),Vector2(144*b.n,46))
+
+var mouths={}
+
+var manual={}
+var manual_seq=1000000
+var pier_origin=Vector2.INF
+var selected_sat=-1
+
+func roof_edges():
+    var edges=[]
+    for b in buildings():
+        if design(b)[0] in [4,9]:
+            var c=pivot(b)
+            for i in rays(b).size():
+                var end=arm_pos(b,i)
+                edges.append([b.id,i,c.lerp(end,.32),end])
+        else:
+            var rows=roof_lines(b) if designs.has(b.id) else [[b.p-Vector2(b.n*72-8,0),b.p+Vector2(b.n*72-8,0)]]
+            var j=0
+            for row in rows:
+                for i in range(1,row.size()):
+                    edges.append([b.id,j,pose(b)*row[i-1],pose(b)*row[i]])
+                    j+=1
+    for w in wings:
+        for i in w.n:edges.append([w.id,i,wing_node(w,i),wing_node(w,i+1)])
+    return edges
+
+func edge_near(p,limit):
+    var best=[]
+    for e in roof_edges():
+        var q=Geometry2D.get_closest_point_to_segment(p,e[2],e[3])
+        if p.distance_to(q)<limit:
+            limit=p.distance_to(q)
+            best=e
+    return best
+
+func gate_owner(k):
+    return manual[k].id if manual.has(k) else floori(k/100.0)
+
+func manual_points(info,e):
+    var base=e[2].lerp(e[3],info.u)
+    var normal=(e[3]-e[2]).normalized().rotated(info.a)
+    return [base,base+normal*info.len]
+
+func bridge_proposal(p):
+    var e=edge_near(p,62)
+    if e.is_empty():return {}
+    var base=Geometry2D.get_closest_point_to_segment(p,e[2],e[3])
+    var v=e[3]-e[2]
+    if v.length()<1:return {}
+    var dir=p-base
+    if dir.length()<3:dir=v.orthogonal().normalized()
+    var info={"id":e[0],"segment":e[1],"u":base.distance_to(e[2])/v.length(),"a":v.angle_to(dir),"len":clampf(dir.length(),37,54)}
+    var q=manual_points(info,e)[1]
+    var ok=WORLD.grow(-26).has_point(q)
+    for k in gates:
+        if q.distance_to(slot_pos(k))<22:ok=false
+    for other in roof_edges():
+        if q.distance_to(Geometry2D.get_closest_point_to_segment(q,other[2],other[3]))<26:ok=false
+    for b in buildings():
+        if design(b)[0] in [4,9] and q.distance_to(pivot(b))<51:ok=false
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        if q.distance_to(Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]))<39:ok=false
+    for i in stand_count:
+        if q.distance_to(stand_pos(i))<32:ok=false
+    return {"ok":ok,"data":info,"base":base,"q":q}
+
+func bridge_click(p):
+    for k in slot_list():
+        if not gates.has(k) and slot_pos(k).distance_to(p)<14:
+            for taken in gates:
+                if slot_pos(taken).distance_to(slot_pos(k))<22:
+                    cue("warn")
+                    return
+            place_gate(k)
+            return
+    var prop=bridge_proposal(p)
+    if prop.is_empty() or not prop.ok or (mode!=3 and bridges<1):
+        cue("warn")
+        return
+    var k=manual_seq
+    manual_seq+=1
+    manual[k]=prop.data
+    refresh_slots()
+    place_gate(k)
+
+func sync_manual():
+    if manual.is_empty():return
+    var edges=roof_edges()
+    for k in manual:
+        var info=manual[k]
+        for e in edges:
+            if info.id!=e[0] or info.segment!=e[1]:continue
+            var points=manual_points(info,e)
+            roots[k]=points[0]
+            custom[k]=points[1]
+            break
+
+func sat_at(p):
+    for w in wings:
+        if w.owner!=-1:continue
+        for j in w.n:
+            if p.distance_to(Geometry2D.get_closest_point_to_segment(p,wing_node(w,j),wing_node(w,j+1)))<19:return w
+    return {}
+
+func satellite(id):
+    for w in wings:
+        if w.id==id and w.owner==-1:return w
+    return {}
+
+func nearest_hall(q):
+    var near={}
+    for b in buildings():
+        if near.is_empty() or pivot(b).distance_to(q)<pivot(near).distance_to(q):near=b
+    return near
+
+func join_pier(p,q):
+    var e=edge_near(p,48)
+    var room=sat_at(q)
+    if not sat_at(p).is_empty() and room.is_empty() and not edge_near(q,32).is_empty():
+        if not edge_near(q,32).is_empty():join_pier(q,p)
+        else:cue("warn")
+        return
+    if e.is_empty() or (mode!=3 and piers==0):
+        cue("warn")
+        return
+    var origin=Geometry2D.get_closest_point_to_segment(p,e[2],e[3])
+    var owner=e[0]
+    for w in wings:
+        if owner==w.id:owner=w.owner
+    if owner<0 and room.is_empty():
+        for w in wings:
+            if w.id==e[0]:
+                if not w.has("nodes"):w.nodes=wing_path(w).slice(1)
+                w.nodes.append(q)
+                w.n+=1
+                refresh_slots()
+                cue("link")
+                return
+    if owner<0:return
+    if not room.is_empty():q=room.root
+    if origin.distance_to(q)<24:return
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        if Geometry2D.segment_intersects_segment(origin,q,ab[0],ab[1])!=null or q.distance_to(Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]))<36:
+            cue("warn")
+            return
+    if room.is_empty():
+        if not WORLD.grow(-26).has_point(q):return
+        var step=q-origin
+        wings.append({"free":true,"id":next_id,"owner":owner,"root":origin,"step":step,"n":1,"offset":step.normalized()*39,"side":1})
+        next_id+=1
+    else:
+        room.owner=owner
+        room.erase("mono")
+        room.link_from=origin
+        room.anchor=[e[0],e[1],origin.distance_to(e[2])/maxf(1,e[2].distance_to(e[3]))]
+        selected_sat=-1
+    if mode!=3:piers-=1
+    refresh_slots()
+    cue("link")
+
+func sat_controls():
+    var w=satellite(selected_sat)
+    if w.is_empty() or buildings().is_empty():return
+    var mono=w.get("mono",false)
+    button(Vector2(900,145),"shuttle",29,not mono,"bus_service")
+    button(Vector2(976,145),"metro",29,mono,"mono_service")
+    ring(camera()*(w.root+w.step*.5),31,SKY,2)
+
+func sat_links():
+    for w in wings:
+        if w.has("link_from"):
+            stroke([w.link_from,w.root],INK,17)
+            stroke([w.link_from,w.root],LIGHT,14)
+            dashed(w.link_from,w.root,GRAY,2,6)
+        if w.owner!=-1 or buildings().is_empty():continue
+        var a=w.root+w.step*.5
+        var end=pivot(nearest_hall(a))
+        if w.get("mono",false):
+            line(a,end,INK,6)
+            line(a,end,LIGHT,2)
+            var pos=a.lerp(end,.5-.5*cos(clock*PI/8))
+            box(pos.x-12,pos.y-6,24,12,5,SKY)
+            rect(pos.x-7,pos.y-3,14,6,LIGHT)
+        elif tool=="pier":dashed(a,end,HONEY,2,7)
+
+func transfer_delay(k):
+    if k>=REMOTE:return 20.0
+    var w=satellite(gate_owner(k))
+    if w.is_empty():return 0.0
+    return 8.0 if w.get("mono",false) else 20.0
+
+func refresh_slots():
+    mouths.clear()
+    custom.clear()
+    roots.clear()
+    radial.clear()
+    for b in buildings():
+        if designs.has(b.id):roof_slots(b)
+    for b in extras:
+        if designs.has(b.id):continue
+        for i in 2*b.n:
+            var d=(1 if i%2 else -1)*(36+72*floori(i/2.0))
+            custom[b.id*100+i]=b.p+Vector2(d,-66)
+        if mode==3 and b.n==1:
+            for i in [0,1,90,91,92]:custom[b.id*100+i]=b.p+Vector2({0:-28,1:28,90:-56,91:0,92:56}[i],-66)
+    for b in buildings():
+        if angles.get(b.id,0.0)==0:continue
+        var xf=pose(b)
+        for k in custom.keys():
+            if floori(k/100.0)!=b.id:continue
+            if not roots.has(k):roots[k]=custom[k]+Vector2(0,46)
+            custom[k]=xf*custom[k]
+            roots[k]=xf*roots[k]
+            if radial.has(k):
+                for j in radial[k].size():radial[k][j]=xf*radial[k][j]
+    for w in wings:
+        for i in w.n:
+            custom[w.id*100+i]=wing_node(w,i+1)+w.get("offset",Vector2(w.side*42,-8))
+
+    for w in wings:
+        if w.has("link_from") and w.has("anchor"):
+            for e in roof_edges():
+                if w.anchor[0]==e[0] and w.anchor[1]==e[1]:
+                    w.link_from=e[2].lerp(e[3],w.anchor[2])
+                    break
+    sync_manual()
+    for k in custom:
+        var owner=gate_owner(k)
+        for wing in wings:
+            if wing.id==owner:owner=-1 if wing.has("link_from") else wing.owner
+        if owner==-1:
+            mouths[k]=custom[k]+Vector2(0,-26)
+            radial[k]=[mouths[k]]
+            continue
+        for b in buildings():
+            if b.id!=owner:continue
+            var xf=pose(b)
+            var c=pivot(b)
+            var q=xf.affine_inverse()*custom[k]
+            if design(b)[0] in [4,9]:
+                var radius=arm_length(b)+61
+                mouths[k]=xf*(c+Vector2(0,-radius))
+                var target=(q-c).angle()
+                var sweep=wrapf(target+PI/2,-PI,PI)
+                var pts2=[]
+                for step in range(0,11):
+                    pts2.append(xf*(c+Vector2.from_angle(-PI/2+sweep*step/10.0)*radius))
+                if roots.has(k):pts2.append(custom[k]+(custom[k]-roots[k]).normalized()*15)
+                radial[k]=pts2
+            else:
+                mouths[k]=xf*(c+Vector2(0,-96))
+                radial[k]=[mouths[k],xf*Vector2(q.x,minf(q.y-20,c.y-90))]
+            break
+
+func available(b):
+    var r=footprint(b).grow(14)
+    if mode==3:
+        var shape=chosen if chosen>=0 else design(b)[0]
+        var c=radial_hub(b) if shape in [4,9] else b.p
+        if shape in [4,9] and b.id==0:c=Vector2(720+shift,496 if flanked and shape==9 else (640 if shape==9 else 606))
+        if shape in [4,9]:r=Rect2(c-Vector2(160,160),Vector2(320,315))
+        else:r=Rect2(c-Vector2(b.n*72+6,105),Vector2(b.n*144+12,147))
+        r=pose(b)*r
+        if not WORLD.grow(-26).encloses(r):return false
+        for other in buildings():
+            if other.id!=b.id and footprint(other).grow(28).intersects(r):return false
+        for j in stand_count:
+            if r.grow(22).has_point(stand_pos(j)):return false
+        if hangar and r.intersects(Rect2(depot-Vector2(53,28),Vector2(106,56))):return false
+        for i in 2:
+            if not strip_on(i):continue
+            var ab=axis(i)
+            for k in 65:
+                if r.grow(21).has_point(ab[0].lerp(ab[1],k/64.0)):return false
+        return ground(c)
+    if not WORLD.grow(-26).encloses(r):return false
+    if r.intersects(Rect2(1092,452,348,255)):return false
+    if b.id!=0 and terminal>0 and r.intersects(Rect2(510+shift,618,420,160)):return false
+    for other in buildings():
+        if other.id!=b.id and absf(other.p.y-b.p.y)<150 and absf(other.p.x-b.p.x)<72*(other.n+b.n)+24:return false
+    for i in [0,3]:
+        if transit[i] and r.grow(60).has_point(sitepos[i]):return false
+    for w in wings:
+        if w.owner!=b.id and r.grow(48).has_point(wing_node(w,w.n)):return false
+    for x in range(int(r.position.x),int(r.end.x),16):
+        if not ground(Vector2(x,b.p.y)):return false
+    return true
+
+func proposal(p):
+    for b in buildings():
+        if hull(b).grow(10).has_point(p):
+            return {"id":b.id,"p":b.p,"n":b.n+1 if chosen<0 else maxi(b.n,2 if chosen>0 else 1)}
+    return {"id":next_id,"p":Vector2(snappedf(p.x,12),snappedf(p.y-570,12)+570),"n":2 if chosen>0 else 1}
+
+func proposal_copy(p):
+    for b in buildings():
+        if b.id!=mirror_id:continue
+        var target=p.snapped(Vector2(12,12))
+        if absf(target.x-pivot(b).x)<42:target.x=pivot(b).x
+        return {"p":target,"n":b.n,"id":next_id}
+    return {}
+
+func copy_hall(p):
+    if mode!=3:return
+    if mirror_id<0:
+        for b in buildings():
+            if hull(b).grow(16).has_point(p):
+                mirror_id=b.id
+                cue("tap")
+                return
+        cue("warn")
+        return
+    var other=proposal_copy(p)
+    if other.is_empty():return
+    if designs.has(mirror_id):designs[next_id]=designs[mirror_id].duplicate()
+    angles[next_id]=angles.get(mirror_id,0.0)+PI
+    lengths[next_id]=lengths.get(mirror_id,1.0)
+    if branches.has(mirror_id):branches[next_id]=branches[mirror_id].duplicate()
+    if not available(other):
+        designs.erase(next_id)
+        angles.erase(next_id)
+        lengths.erase(next_id)
+        branches.erase(next_id)
+        cue("warn")
+        return
+    extras.append(other)
+    for w in wings.duplicate():
+        if w.owner!=mirror_id or w.has("link_from"):continue
+        var copy=w.duplicate(true)
+        copy.owner=other.id
+        copy.id=next_id+1
+        next_id+=1
+        var center=Vector2.ZERO
+        for b in buildings():
+            if b.id==mirror_id:center=pivot(b)
+        copy.root=other.p+center-w.root
+        copy.step=-w.step
+        copy.offset=-w.get("offset",Vector2(w.side*42,-8))
+        if w.has("nodes"):
+            for j in w.nodes.size():copy.nodes[j]=other.p+center-w.nodes[j]
+        wings.append(copy)
+    next_id+=1
+    mirror_pick=false
+    mirror_id=-1
+    refresh_slots()
+    cue("ramp")
+
+func layout_click(p):
+    var b=proposal(p)
+    if b.n>5 or not available(b) or (mode!=3 and b.n>3 and history<[0,0,0,0,1000,6000][b.n]):
+        cue("warn")
+        return
+    if mode!=3 and chosen in [4,9]:
+        if b.p.x<200 or b.p.x>1220:return
+        for other in buildings():
+            if other.id!=b.id and absf(other.p.x-b.p.x)<210+other.n*72:
+                cue("warn")
+                return
+    if chosen>=0:
+        if mode==1 and b.id!=next_id and designs.has(b.id):return
+        if chosen!=design(b)[0]:purge_manual(b.id)
+        roads.erase(str(b.id)+"r")
+        roads.erase(str(b.id)+"o")
+        designs[b.id]=[chosen,spacing]
+    for w in wings:
+        if w.owner==b.id and not w.has("link_from") and not w.has("ray") and not w.has("free"):
+            var delta=b.p+Vector2(w.side*72*b.n,-14)-w.root
+            w.root+=delta
+            if w.has("nodes"):
+                for j in w.n:w.nodes[j]+=delta
+    if b.id==0:terminal=b.n
+    elif b.id==next_id:
+        extras.append(b)
+        next_id+=1
+    else:
+        for e in extras:
+            if e.id==b.id:e.n=b.n
+    refresh_slots()
+    if chosen>=0:chosen=-1
+    for k in gates.keys():
+        if k not in slot_list():gates.erase(k)
+    for a in planes.duplicate():
+        if a.g>=0 and a.g<REMOTE and (not gates.has(a.g) or gate_owner(a.g)==b.id):planes.erase(a)
+    cue("ramp")
+
+func wing_node(w,i):
+    if i==0:return w.root
+    return w.nodes[i-1] if w.has("nodes") else w.root+w.step*i
+
+func wing_path(w):
+    var path=[w.root]
+    for i in w.n:path.append(wing_node(w,i+1))
+    return path
+
+func advance(w,bend=false):
+    var step=w.step
+    if w.has("offset") and bend:return wing_node(w,w.n)+step.rotated(0.52*w.side)
+    if bend:step=Vector2(0 if w.step.x!=0 else 46*w.side,w.step.y)
+    return wing_node(w,w.n)+step
+
+func root_points():
+    var list=[]
+    for b in buildings():
+        if design(b)[0] in [4,9]:
+            for angle in rays(b):
+                var u=Vector2.from_angle(deg_to_rad(angle)+angles.get(b.id,0.0))
+                var w={"ray":rays(b).find(angle),"root":radial_hub(b)+u*arm_length(b),"step":u*88,"side":1 if u.x>=0 else -1,"owner":b.id,"id":next_id,"n":0,"offset":u*44}
+                if can_extend(w):list.append(w)
+            continue
+        for s in [-1,1]:
+            var start=pose(b)*(b.p+Vector2(72*b.n*span(b)*s,-14))
+            for dx in [0,s]:
+                var w={"root":start,"step":Vector2(dx*40,-[52,46,39][spacing]).rotated(angles.get(b.id,0.0)),"side":s,"owner":b.id,"id":next_id,"n":0}
+                if can_extend(w):list.append(w)
+    return list
+
+func can_extend(w,bend=false):
+    var v=advance(w,bend)
+    var q=v+w.get("offset",Vector2(42*w.side,-8))
+    if mode==3:
+        if not WORLD.grow(-26).has_point(v) or not WORLD.grow(-26).has_point(q):return false
+        for r in 2:
+            if not strip_on(r):continue
+            var ab=axis(r)
+            if v.distance_to(Geometry2D.get_closest_point_to_segment(v,ab[0],ab[1]))<35:return false
+    elif v.y<443 or q.x<36 or q.x>1070:return false
+    for b in buildings():
+        if b.id==w.owner:continue
+        if footprint(b).grow(22).has_point(q) or footprint(b).grow(12).has_point(v):return false
+    for k in slot_list():
+        if mode==3 and not gates.has(k) and not supplemental(k):continue
+        if slot_pos(k).distance_to(q)<minf(49,absf(w.step.y)-1) or slot_pos(k).distance_to(v)<30:return false
+    for other in wings:
+        if other.id!=w.id and (other.root==w.root or (wing_node(other,other.n)).distance_to(v)<36):return false
+    return true
+
+func pier_click(p):
+    var room=sat_at(p)
+    if not room.is_empty() and p.distance_to(wing_node(room,room.n))>14:
+        selected_sat=room.id
+        return
+    for w in wings:
+        var bend=p.distance_to(advance(w,true))<17
+        if p.distance_to(wing_node(w,w.n))<19 or bend:
+            if can_extend(w,bend):
+                if not w.has("nodes"):w.nodes=wing_path(w).slice(1)
+                w.nodes.append(advance(w,bend))
+                w.n+=1
+                refresh_slots()
+                cue("bridge")
+            else:cue("warn")
+            return
+    if mode!=3 and piers<1:
+        cue("warn")
+        return
+    for w in root_points():
+        if p.distance_to(w.root+w.step)<20:
+            w.n=1
+            wings.append(w)
+            next_id+=1
+            if mode!=3:piers-=1
+            refresh_slots()
+            cue("ramp")
+            return
+    if satellite_ok(p):
+        var id=next_id
+        selected_sat=id
+        next_id+=1
+        wings.append({"root":p-Vector2(24,0),"step":Vector2(48,0),"side":1,"owner":-1,"id":id,"n":1,"offset":Vector2(0,-42)})
+        if mode!=3:piers-=1
+        refresh_slots()
+        if mode==3:place_gate(id*100)
+        cue("ramp")
+        return
+    cue("warn")
+
+func satellite_ok(p):
+    if not WORLD.grow(-26).has_point(p):return false
+    var bounds=Rect2(p-Vector2(48,72),Vector2(100,98))
+    for b in buildings():
+        if bounds.intersects(hull(b).grow(12)):return false
+    if hangar and bounds.grow(49).has_point(depot):return false
+    for k in slot_list():
+        if bounds.grow(22).has_point(slot_pos(k)):return false
+    for j in stand_count:
+        if bounds.grow(23).has_point(stand_pos(j)):return false
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        var c=bounds.get_center()
+        if c.distance_to(Geometry2D.get_closest_point_to_segment(c,ab[0],ab[1]))<96:return false
+    for v in graph:
+        if bounds.grow(12).has_point(v):return false
+    return ground(p)
+
+
+func purge_manual(id):
+    for k in manual.keys():
+        if manual[k].id==id:
+            gates.erase(k)
+            manual.erase(k)
+
+func clear_building(id):
+    purge_manual(id)
+    hubs.erase(id)
+    roads.erase(str(id)+"r")
+    roads.erase(str(id)+"o")
+    designs.erase(id)
+    angles.erase(id)
+    lengths.erase(id)
+    branches.erase(id)
+    stages.erase(id)
+    if id==0:
+        terminal=0
+        pier=false
+        facade=0
+        styled=0
+    else:
+        for b in extras.duplicate():
+            if b.id==id:extras.erase(b)
+    for w in wings.duplicate():
+        if w.has("link_from") and (w.owner==id or (w.has("anchor") and w.anchor[0]==id)):
+            w.owner=-1
+            w.erase("link_from")
+        elif w.owner==id or w.id==id:
+            purge_manual(w.id)
+            wings.erase(w)
+    refresh_slots()
+    for k in gates.keys():
+        if k not in slot_list():gates.erase(k)
+    for a in planes.duplicate():
+        if gates.is_empty() or (a.g>=0 and a.g<REMOTE and not gates.has(a.g)):planes.erase(a)
+    pending=0
+    demand=.1
+    paused=true
+    cue("undo")
+
+func draw_buildings():
+    for b in extras:
+        if design(b)[0] in [4,9]:continue
+        var p=b.p
+        view_matrix(pose(b))
+        var x=p.x-72*b.n
+        if designs.has(b.id):continue
+        box(x,p.y-23,b.n*144,46,4,INK)
+        box(x+3,p.y-20,b.n*144-6,40,3,Color("f5f6f4") if facade else Color("c96148"))
+        for i in b.n*2:
+            rect(x+6+i*72,p.y-13,60,8,GRAY)
+            rect(x+6+i*72,p.y+5,60,6,Color("d7ddda"))
+        rect(p.x-19,p.y+14,38,5,LIGHT)
+    view_pose(Vector2.ZERO)
+    for w in wings:
+        var end=wing_node(w,w.n)
+        stroke(wing_path(w),INK,23)
+        stroke(wing_path(w),LIGHT,19)
+        stroke(wing_path(w),Color("acc3d0"),6)
+        for i in w.n:
+            var q=wing_node(w,i+1)
+            disk(q,11,INK)
+            disk(q,9,LIGHT)
+            disk(q,5,Color("89a8b9"))
+    for b in buildings():
+        if designs.has(b.id):
+            view_matrix(pose(b))
+            paint_roof(b)
+            view_pose(Vector2.ZERO)
+    for k in custom:
+        var p=custom[k]
+        if not gates.has(k) and tool=="bridge":plus_icon(p,10)
+    if tool=="layout" and mirror_pick:
+        for source in buildings():
+            if mirror_id<0:plus_icon(pivot(source),20)
+            elif source.id==mirror_id:
+                var m=proposal_copy(hover)
+                ring(pivot(source),25,SKY,3)
+                dashed(pivot(source),m.p,SKY,2,9)
+                for e in roof_edges():
+                    if e[0]==mirror_id:line(m.p+pivot(source)-e[2],m.p+pivot(source)-e[3],Color(SKY,.65),25)
+    elif tool=="layout":
+        var b=proposal(hover)
+        if pointer.y>182:
+            var tint=SKY if available(b) and b.n<=5 else CORAL
+            if chosen in [4,9]:
+                var c=b.p if b.id!=0 else Vector2(b.p.x,496 if flanked and chosen==9 else (640 if chosen==9 else 606))
+                for angle in ([-135,-45,45,135] if chosen==4 else [-204,-147,-90,-33,24]):line(c,c+Vector2.from_angle(deg_to_rad(angle))*101,Color(tint,.7),24)
+                disk(c,33,tint)
+            elif chosen>=0:
+                for row in skeleton(b.p-Vector2(0,12),chosen,b.n*72-18,40):
+                    stroke(row,Color(tint,.64),18)
+            else:draw_rect(footprint(b),tint,false,4)
+        for existing in buildings():plus_icon(radial_hub(existing) if design(existing)[0] in [4,9] else existing.p,18)
+    if tool=="bridge":
+        var prop=bridge_proposal(hover)
+        if not prop.is_empty():
+            line(prop.base,prop.q,SKY if prop.ok else CORAL,4)
+            ring(prop.q,10,SKY if prop.ok else CORAL,2)
+    if tool=="pier":
+        var edge=edge_near(hover,48)
+        if pier_origin!=Vector2.INF and hover.distance_to(pier_origin)>26:
+            var anchor=edge_near(pier_origin,48)
+            var origin=Geometry2D.get_closest_point_to_segment(pier_origin,anchor[2],anchor[3]) if not anchor.is_empty() else pier_origin
+            line(origin,hover,Color(SKY,.55),20)
+            dashed(origin,hover,LIGHT,3,9)
+        elif mode==3 and not edge.is_empty():
+            disk(Geometry2D.get_closest_point_to_segment(hover,edge[2],edge[3]),8,SKY)
+        elif satellite_ok(hover) and (mode==3 or piers>0):
+            line(hover-Vector2(24,0),hover+Vector2(24,0),Color(SKY,.55),18)
+            plus_icon(hover+Vector2(24,-42),12)
+        for w in ([] if mode==3 else root_points()):
+            dashed(w.root,w.root+w.step,SKY,3,6)
+            plus_icon(w.root+w.step,16)
+        for w in wings:
+            if can_extend(w):plus_icon(wing_node(w,w.n),16)
+            if can_extend(w,true):
+                dashed(wing_node(w,w.n),advance(w,true),SKY,3,6)
+                plus_icon(advance(w,true),14)
+
+func plus_icon(p,r):
+    disk(p,r,LIGHT)
+    ring(p,r,SKY,2)
+    line(p-Vector2(7,0),p+Vector2(7,0),SKY,3)
+    line(p-Vector2(0,7),p+Vector2(0,7),SKY,3)
+
+func approach(i):
+    var q=slot_pos(i)
+    return Vector2(q.x,minf(462,q.y-20))
+
+const REMOTE=100000000
+
+func slot_pos(i):
+    if i>=REMOTE:return stand_pos(i-REMOTE)
+    if custom.has(i):return custom[i]
+    if mode==3 and terminal==1 and i in [0,1,90,91,92]:
+        var dx={0:-28,1:28,90:-56,91:0,92:56}[i]
+        return Vector2(720+shift,570)+Vector2(dx,-66).rotated(angles.get(0,0.0))
+    var offset=(1 if i%2 else -1)*(36+72*floori(i/2.0))
+    if i>=10:
+        return Vector2(720+shift+(-1 if i%2==0 else 1)*(401+68*floori((i-10)/2.0)),504)
+    return Vector2(720+shift,570)+Vector2(offset,-66).rotated(angles.get(0,0.0))
+
+func slot_count():
+    return mini(10,2*terminal)+(4 if pier else 0)
+func slot_list():
+    var result=[] if designs.has(0) else range(2*terminal)
+    if mode==3 and terminal==1 and not designs.has(0):result.append_array([90,91,92])
+    if pier:result.append_array([10,11,12,13])
+    result.append_array(custom.keys())
+    return result
+
+func place_gate(i):
+    if (mode!=3 and bridges<=0) or gates.has(i) or not i in slot_list():return
+    var n=terminal
+    for b in extras:
+        if b.id==floori(i/100.0):n=b.n
+    gates[i]=4 if mode==3 else mini(power(),maxi(n-1,0))
+    if mode!=3:bridges-=1
+    if lesson==2:lesson=3
+    cue("bridge",1+(i%10)*0.045)
+
+func snap(p):
+    if mode==3:return (p-Vector2(0,8)).snapped(Vector2(24,24)).clamp(WORLD.position+Vector2(24,24),WORLD.end-Vector2(24,24))+Vector2(0,8)
+    if flanked:return Vector2(clampf(round(p.x/24)*24,strip_x(0),strip_x(1)),clampf(176+round((p.y-176)/24)*24,176,464))
+    return Vector2(clampf(round(p.x/STEP)*STEP,168,1272),clampf(320+round((p.y-320)/STEP)*STEP,320,464))
+func link(a,b):
+    if not graph.has(a):graph[a]=[]
+    if not graph.has(b):graph[b]=[]
+    if not b in graph[a]:
+        graph[a].append(b)
+        graph[b].append(a)
+        segments.append([a,b])
+
+func subdivide(a,b):
+    var path=[a]
+    var cur=a
+    while cur!=b and path.size()<80:
+        var r=b-cur
+        cur+=Vector2(sign(r.x)*minf(24,absf(r.x)),sign(r.y)*minf(24,absf(r.y)))
+        path.append(cur)
+    return path
+
+func valid_pt(p):
+    if p.y==320:return absf(p.x-720)<=336+runway*84
+    return p.y>=368 and p.y<=464
+func valid_edge(a,b):
+    if flanked or custom_air():return true
+    if mode==3:return true
+    if a.y==320 and b.y==320:return false
+    if minf(a.y,b.y)==320:
+        return valid_pt(a if a.y==320 else b)
+    return true
+
+func commit(path):
+    if path.size()<2:return false
+    var fresh=[]
+    for k in range(1,path.size()):
+        var a=path[k-1]
+        var b=path[k]
+        if not valid_edge(a,b):return false
+        if graph.has(a) and b in graph[a]:continue
+        if [a,b] in fresh or [b,a] in fresh:continue
+        fresh.append([a,b])
+    if (mode!=3 and stock<fresh.size()) or fresh.is_empty():return false
+    undo.append([segments.size(),fresh.size()])
+    for ab in fresh:link(ab[0],ab[1])
+    if mode!=3:stock-=fresh.size()
+    if lesson==1 and linked():lesson=2
+    cue("link")
+    return true
+
+var axes=[[],[]]
+var sketch=[]
+var edit_strip=-1
+func strip_on(r):return primary if r==0 else second
+func axis(r):
+    if not axes[r].is_empty():return axes[r]
+    if flanked:return [Vector2(strip_x(r),138-30*runway),Vector2(strip_x(r),762+30*runway)]
+    return [Vector2(360-84*runway,320-120*r),Vector2(1080+84*runway,320-120*r)]
+func runway_drag(p):
+    paused=true
+    var best=32
+    edit_strip=-1
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        for i in 2:
+            var d=p.distance_to(ab[i])
+            if d<best:
+                best=d
+                edit_strip=r
+                sketch=[ab[1-i],p,i==0]
+    if edit_strip<0:
+        if primary and second:
+            cue("warn")
+            return
+        edit_strip=1 if primary else 0
+        sketch=[p,p,false]
+
+func runway_ok():
+    if sketch.size()!=3 or sketch[0].distance_to(sketch[1])<144:return false
+    for p in [sketch[0],sketch[1]]:
+        if not WORLD.grow(-26).has_point(p):return false
+    for b in buildings():
+        var box1=footprint(b).grow(24)
+        if box1.has_point(sketch[0]) or box1.has_point(sketch[1]):return false
+        var corners=[box1.position,Vector2(box1.end.x,box1.position.y),box1.end,Vector2(box1.position.x,box1.end.y)]
+        for k in 4:
+            if Geometry2D.segment_intersects_segment(sketch[0],sketch[1],corners[k],corners[(k+1)%4])!=null:return false
+    return true
+
+func finish_strip(p):
+    sketch[1]=p
+    if runway_ok():
+        axes[edit_strip]=[sketch[1],sketch[0]] if sketch[2] else [sketch[0],sketch[1]]
+        if edit_strip==0:primary=true
+        else:second=true
+        planes.clear()
+        cooldown=[0.0,0.0]
+        pending=0
+        demand=.1
+        cue("ramp")
+    else:cue("warn")
+    sketch=[]
+    edit_strip=-1
+
+func entry(r,leaving):
+    var ab=axis(r)
+    return ab[0].lerp(ab[1],.08 if leaving else .78)
+func closest_lane(p):
+    var best=null
+    for v in graph:
+        if best==null or v.distance_squared_to(p)<best.distance_squared_to(p):best=v
+    return best
+func custom_route(g,r,leaving):
+    var end=entry(r,leaving)
+    var first=closest_lane(end)
+    if first==null:return []
+    var dock=access_pt(g)
+    if dock==null:return []
+    var rail=path_to(first,dock)
+    if rail.is_empty():return []
+    rail.push_front(end)
+    return rail
+
+func draw_axes():
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        var v=ab[1]-ab[0]
+        for leaving in [true,false]:
+            var origin=entry(r,leaving)
+            var join=closest_lane(origin)
+            if join!=null:
+                line(origin,join,GRAY,15)
+                line(origin,join,HONEY,1.6)
+        var scale1=v.length()/(720+168*runway)
+        view_pose(ab[0]-v.normalized()*scale1*(360-84*runway),v.angle(),Vector2(scale1,1))
+        runway_draw(0)
+        view_pose(Vector2.ZERO)
+        if tool=="strip":
+            for pt1 in ab:
+                disk(pt1,14,LIGHT)
+                ring(pt1,11,SKY,3)
+            var u=v.normalized()
+            var m=ab[0]+v*.5
+            poly([m+u*20,m-u*12+u.orthogonal()*11,m-u*12-u.orthogonal()*11],HONEY)
+    if not sketch.is_empty():
+        var col=SKY if runway_ok() else CORAL
+        line(sketch[0],sketch[1],Color(col,.55),44)
+        dashed(sketch[0],sketch[1],LIGHT,3,14)
+        disk(sketch[1],12,col)
+
+func custom_air():return (not axes[0].is_empty() or not axes[1].is_empty())
+var flanked=false
+var previous_grid={}
+func compact_field():
+    return flanked and previous_grid.get("compact",false)
+func strip_x(r):return (384+672*r) if compact_field() else (168+1104*r)
+
+func restore_grid(lines):
+    graph={}
+    segments=[]
+    for pair in lines:link(pair[0],pair[1])
+
+func standard_taxi():
+    var y=368 if designs.has(0) and designs[0][0]==9 else 416
+    return [[384,320,384,y],[384,y,1056,y],[1056,320,1056,y],[792,320,792+y-320,y]]
+
+func spine_y():
+    return 296 if graph.has(Vector2(168,296)) and not graph.has(Vector2(168,224)) else 224
+func side_route(g,r,leaving):
+    var origin=Vector2(strip_x(r),176 if leaving else spine_y())
+    if g<0:return [origin,Vector2(strip_x(r)+(120 if r==0 else -120),spine_y())]
+    return path_to(origin,access_pt(g))
+
+func draw_flanks():
+    for r in 2:
+        if not (primary if r==0 else second):continue
+        var factor=(312.0+30*runway)/(360+84*runway)
+        view_pose(Vector2(strip_x(r),450-720*factor),PI/2,Vector2(factor,1))
+        runway_draw(0)
+        view_pose(Vector2.ZERO)
+
+func plan_roads():
+    if custom_air() and not flanked:
+        if site==5 and axis(0)[0]==Vector2(222,130):
+            commit(subdivide(Vector2(312,200),Vector2(312,608)))
+            commit(subdivide(Vector2(312,416),Vector2(864,416)))
+        else:
+            commit(subdivide(Vector2(336,416),Vector2(1056,416)))
+        return
+    if flanked:
+        var l=strip_x(0)
+        var r=strip_x(1)
+        for e in [[l,224,r,224],[l,176,l+120,176],[l+120,176,l+120,224],[r,176,r-120,176],[r-120,176,r-120,224]]:
+            var path=subdivide(Vector2(e[0],e[1]),Vector2(e[2],e[3]))
+            for k in range(1,path.size()):link(path[k-1],path[k])
+        return
+    for e in standard_taxi():
+        commit(subdivide(Vector2(e[0],e[1]),Vector2(e[2],e[3])))
+
+func path_to(a,b):
+    if not graph.has(a) or not graph.has(b):return []
+    var queue=[a]
+    var prev={a:a}
+    while not queue.is_empty():
+        var v=queue.pop_front()
+        if v==b:break
+        for u in graph[v]:
+            if not prev.has(u):
+                prev[u]=v
+                queue.append(u)
+    if not prev.has(b):return []
+    var out=[b]
+    while out[0]!=a:out.push_front(prev[out[0]])
+    return out
+
+func ports():
+    var d=[]
+    for v in graph:
+        if (flanked and (v.x==strip_x(0) or v.x==strip_x(1))) or (not flanked and v.y==320):d.append(v)
+    d.sort_custom(func(a,b):return a.x<b.x)
+    return d
+
+func access_pt(g):
+    if g>=REMOTE:return feeder()
+    var q=mouths.get(g,Vector2(720+shift,474))
+    var best=null
+    var md=1e6
+    for v in graph:
+        if v.y<(spine_y() if flanked else 368):continue
+        var ds=v.distance_to(q)
+        if ds<md:
+            md=ds
+            best=v
+    return best
+
+func route(g,start):
+    var pp=ports()
+    var dock=access_pt(g)
+    if pp.size()<2 or dock==null:return []
+    if start:
+        for exit in pp:
+            if exit.x<=552:
+                var line=path_to(exit,dock)
+                if not line.is_empty():return line
+    else:
+        for exit in pp:
+            if exit.x>=768:
+                var line=path_to(exit,dock)
+                if not line.is_empty():return line
+    return []
+
+func linked():
+    if not primary and not second:return false
+    if buildings().is_empty() or slot_list().is_empty():return false
+    var k=slot_list()[0]
+    if custom_air():
+        for r in 2:
+            if strip_on(r) and (custom_route(k,r,false).is_empty() or custom_route(k,r,true).is_empty()):return false
+        return true
+    if flanked:
+        for r in 2:
+            if not (primary if r==0 else second):continue
+            if side_route(k,r,true).is_empty() or side_route(k,r,false).is_empty():return false
+        return true
+    return not route(k,true).is_empty() and not route(k,false).is_empty()
+
+func gate_busy(i):
+    for a in planes:
+        if a.g==i and a.phase not in ["out","fly"]:return true
+    return false
+func supplemental(k):
+    for w in wings:
+        if w.id==gate_owner(k):return true
+    return false
+
+func remote_free():
+    for i in range(parked,stand_count):
+        if gate_busy(REMOTE+i):continue
+        var reserved=false
+        for a in planes:
+            if a.phase=="park" and a.bay==i:reserved=true
+        if not reserved and not spur(i).is_empty():return REMOTE+i
+    return -1
+
+func slot_free(size):
+    var pick=-1
+    var clearance=-1.0
+    for g in gates:
+        if gates[g]<size or gate_busy(g):continue
+        if pick>=0 and not supplemental(pick) and supplemental(g):continue
+        if pick>=0 and supplemental(pick) and not supplemental(g):pick=-1
+        var dist=1e7
+        for a in planes:
+            if a.g>=0 and a.phase not in ["out","fly"]:
+                dist=minf(dist,slot_pos(g).distance_to(slot_pos(a.g)))
+        if pick<0 or gates[g]<gates[pick] or (gates[g]==gates[pick] and dist>clearance):
+            pick=g
+            clearance=dist
+    return pick if pick>=0 else remote_free()
+
+func reward():
+    daily+=1
+    history+=1
+    if mode==3:return
+    if daily>=10 and daily%5==0:
+        bridges+=1
+        notice("bridge","ping")
+    if daily==100:
+        permits+=1
+        piers+=1
+        notice("runway","reward")
+    if history in LEVELS and (history!=1000 or coastal()):notice("transit","reward")
+    if history in MILES:
+        if history in MILES:renew+=1
+        if history not in LEVELS or (history==1000 and not coastal()):notice('renew','reward')
+
+func coastal():
+    return site in [0,5,10]
+
+func service_ok(i):
+    return (mode==3 or history>=LEVELS[i]) and (coastal() or i not in [1,2])
+
+func distribute(count):
+    for i in 4:
+        if transit[i]:
+            waiting[i]+=floori(count*[0.32,0.14,0.05,0.39][i])
+
+func transfer_tick(dt):
+    rail_flow(dt)
+    for i in [1,2]:
+        if transit[i] and floori((clock-dt)/period(i))!=floori(clock/period(i)):
+            var n=mini(waiting[i],capacity(i))
+            carried[i]+=n
+            waiting[i]-=n
+            if n>0:cue("ping",0.68+i*0.21)
+
+func feeder():
+    if slot_list().is_empty():return null
+    var anchor=access_pt(slot_list()[0])
+    if anchor==null:return null
+    var todo=[anchor]
+    var seen={}
+    var reaches_runway=custom_air()
+    var best=null
+    var target=Vector2(strip_x(1)-72 if flanked else 1296,spine_y() if flanked else 416)
+    while not todo.is_empty():
+        var v=todo.pop_back()
+        if seen.has(v):continue
+        seen[v]=true
+        if (flanked and (v.x==strip_x(0) or v.x==strip_x(1))) or (not flanked and v.y==320):reaches_runway=true
+        if v.y>=(spine_y() if flanked else 368) and (best==null or v.distance_squared_to(target)<best.distance_squared_to(target)):best=v
+        for u in graph[v]:
+            if not seen.has(u):todo.append(u)
+    return best if reaches_runway else null
+
+func spur(index,start=feeder()):
+    if start==null:return []
+    var path=[start,Vector2(1296,start.y),Vector2(1296,416)]
+    if flanked:
+        var finish=depot if index<0 else stand_pos(index)
+        var side_x=strip_x(1)-48 if finish.x>720 else strip_x(0)+48
+        return [start,Vector2(side_x,start.y),Vector2(side_x,finish.y-43),Vector2(finish.x,finish.y-43),finish]
+    if index<0 and depot!=Vector2(1203,664):
+        return [start,Vector2(depot.x,start.y),depot-Vector2(0,38),depot]
+    if index>=0 and index>=stand_count-pads.size():
+        var pos=stand_pos(index)
+        return [start,Vector2(pos.x,start.y),pos]
+    if index<0:
+        path.append_array([Vector2(1296,584),Vector2(1270,610),Vector2(1220,610),Vector2(1204,626),Vector2(1204,657)])
+    else:
+        var q=stand_pos(index)
+        var lane=Vector2(1296,q.y-30)
+        path.append_array([lane,Vector2(q.x,lane.y),q])
+    return path
+
+func park_route(a):
+    var reserved=stored
+    var apron_next=parked
+    for other in planes:
+        if other.phase=="park":
+            if other.get("bay",-1)<0:reserved+=1
+            else:apron_next+=1
+    var dest=-1 if hangar and reserved<3 else apron_next
+    if dest>=stand_count or (dest>=0 and gate_busy(REMOTE+dest)):return false
+    var path=spur(dest)
+    if path.is_empty():return false
+    var rail=path_to(access_pt(a.g),path[0])
+    if rail.is_empty():return false
+    a.phase="park"
+    a.bay=dest
+    a.path=gate_path(a.g,true)+rail+path.slice(1)
+    return true
+
+func backlog():
+    var total=0
+    for a in planes:
+        if a.g<0:total+=1
+    return total
+
+func new_plane(r):
+    var i=slot_free(0)
+    if i<0 and backlog()>=4:return false
+    for b in planes:
+        if b.r==r and b.phase in ["land","fly"]:return false
+    var mx=0
+    for g in gates:
+        if not gate_busy(g):mx=maxi(mx,gates[g])
+    var size=mini(mx,[0,2,4][runway])
+    if spawn_id%4==3:size=0
+    if mode==3:size=spawn_id%5 if i>=0 else 0
+    i=slot_free(size)
+    var rt=route(i,false) if i>=0 else ([ports()[-1]] if not ports().is_empty() else [])
+    if flanked:rt=side_route(i,r,false)
+    if custom_air():rt=custom_route(i if i>=0 else slot_list()[0],r,false)
+    if rt.is_empty():return false
+    spawn_id+=1
+    var y=320.0-r*120
+    var target=[Vector2(rt[0].x,y)]
+    if r:target.append(rt[0])
+    if flanked or custom_air():target=[rt[0]]
+    planes.append({"id":spawn_id,"p":Vector2(strip_x(r),-35) if flanked else Vector2(-35,y),"phase":"land","g":i,"r":r,"dir":PI/2 if flanked else 0.0,"size":size,"passengers":int(CAPS[size]*(0.73+(spawn_id*17%27)*0.01)),"path":target,"rt":rt,"remain":0.0,"block":0.0,"done":false})
+    if custom_air():
+        var ab=axis(r)
+        var dir1=(ab[1]-ab[0]).normalized()
+        planes[-1].p=ab[0]-dir1*96
+        planes[-1].dir=dir1.angle()
+    cooldown[r]=6.0
+    cue("jet",1.0-0.04*size)
+    return true
+
+func move_to(a,delta,velocity):
+    if a.path.is_empty():return true
+    var target=a.path.front()
+    var p=a.p
+    var next=p.move_toward(target,velocity*delta)
+    if a.phase in ["in","out","park"]:
+        for b in planes:
+            if b.id==a.id or b.phase in ["load","wait","unload","fly","land","lineup","queue"]:continue
+            if next.distance_to(b.p)<32+2*(a.size+b.size) and next.distance_to(b.p)<p.distance_to(b.p) and a.id>b.id:
+                a.block+=delta
+                return false
+    a.block=0.0
+    if p!=target:a.dir=lerp_angle(a.dir,(target-p).angle(),minf(delta*9,1.0))
+    a.p=next
+    if a.p==target:a.path.pop_front()
+    return a.path.is_empty()
+
+func depart(a):
+    var runway_id=1 if second and (not primary or cooldown[1]<cooldown[0]) else 0
+    if flanked and primary and second:runway_id=int(a.p.x>720)
+    var rt=side_route(a.g,runway_id,true) if flanked else route(a.g,true)
+    if custom_air():rt=custom_route(a.g,runway_id,true)
+    if rt.is_empty():return
+    rt.reverse()
+    rt=gate_path(a.g,true)+rt
+    a.path=rt
+    a.phase="out"
+    a.dir=PI*1.5
+    a.r=runway_id
+    a.path.pop_back()
+    if not custom_air() and not flanked and not a.path.is_empty() and a.path[-1].y<364:a.path.pop_back()
+    cue("wheel")
+
+func tick(a,delta):
+    match a.phase:
+        "land":
+            if not a.done and (a.p.distance_to(axis(a.r)[0])<80 if custom_air() else (a.p.y>=192 if flanked else a.p.x>=420)):
+                reward()
+                a.done=true
+                cue("wheel")
+            if move_to(a,delta,174):
+                if a.g<0:
+                    a.phase="queue"
+                    a.path=[Vector2(a.rt[0].x,spine_y() if flanked else 416)]
+                else:
+                    a.path=a.rt.duplicate()
+                    a.path.append_array(gate_path(a.g))
+                    a.path.append(slot_pos(a.g))
+                    a.phase="in"
+        "queue":
+            var count=0
+            for b in planes:
+                if b.id<a.id and b.g<0:count+=1
+            var q=Vector2(a.rt[0].x-180+count*48,416)
+            if flanked:q=Vector2(strip_x(a.r)+(185-count*42)*(1 if a.r==0 else -1),spine_y())
+            if not a.path.is_empty():
+                move_to(a,delta,65)
+            else:
+                a.p=a.p.move_toward(q,60*delta)
+                a.dir=lerp_angle(a.dir,PI,delta*7)
+                if a.p==q:a.block+=delta
+                else:a.block=0.0
+                var free=slot_free(a.size)
+                if count==0 and free>=0:
+                    a.g=free
+                    a.path=[access_pt(free)]+gate_path(free)+[slot_pos(free)]
+                    a.phase="in"
+                    a.block=0.0
+        "in":
+            if move_to(a,delta,66):
+                a.phase="unload"
+                a.dir=(roots[a.g]-slot_pos(a.g)).angle() if roots.has(a.g) else PI*0.5
+                a.remain=TIMES[a.size]
+                cue("unload")
+        "unload","shuttle","wait","load":
+            a.remain=maxf(0,a.remain-delta)
+            if a.remain>0:return
+            if a.phase=="unload" and transfer_delay(a.g)>0:
+                a.phase="shuttle"
+                a.travel=transfer_delay(a.g)
+                a.remain=a.travel
+                cue("wheel")
+                return
+            if a.phase in ["unload","shuttle"]:
+                pax+=a.passengers
+                cue("ping",0.85)
+                distribute(a.passengers)
+                if a.g<REMOTE and a.id%7==0 and park_route(a):return
+                if a.id%3==0:
+                    depart(a)
+                else:
+                    a.phase="wait"
+                    a.remain=10
+            elif a.phase=="wait":
+                a.phase="load"
+                a.remain=[5,7,9,12,15][a.size]
+                cue("bridge",0.72)
+            else:depart(a)
+        "park":
+            if move_to(a,delta,55):
+                if a.get("bay",-1)==-1 and hangar and stored<3:stored+=1
+                elif a.get("bay",-1)>=0 and parked<stand_count:parked+=1
+                else:
+                    depart(a)
+                    return
+                planes.erase(a)
+        "out":
+            if move_to(a,delta,70):
+                if cooldown[a.r]>0 or (not flanked and a.r==1 and cooldown[0]>0):
+                    a.block+=delta
+                    return
+                a.block=0.0
+                cooldown[a.r]=8
+                if a.r and not flanked:cooldown[0]=3.5
+                a.phase="lineup"
+                if custom_air():a.path=[entry(a.r,true)]
+                else:a.path=[Vector2(strip_x(a.r),176)] if flanked else [Vector2(ports()[0].x,320-120*a.r)]
+        "lineup":
+            if move_to(a,delta,82):
+                a.phase="fly"
+                a.dir=PI/2 if flanked else 0
+                a.path=[Vector2(a.p.x,945)] if flanked else [Vector2(1510,a.p.y)]
+                if custom_air():
+                    var ab=axis(a.r)
+                    var v=(ab[1]-ab[0]).normalized()
+                    a.dir=v.angle()
+                    a.path=[ab[1]+v*110]
+                cue("fly")
+        "fly":
+            if move_to(a,delta,203):
+                reward()
+                planes.erase(a)
+
+func simulate(delta):
+    if paused or lose:return
+    day+=delta
+    clock+=delta
+    transfer_tick(delta)
+    if day>=720:
+        day-=720
+        days+=1
+        daily=0
+        if mode!=3:stock+=12
+        if parked>0:parked-=1
+        notice("sun","day")
+    demand-=delta
+    if demand<=0:
+        pending=mini(80,pending+1)
+        var gap=maxf(4.8,46.0-pow(days+1,0.9)*6.0-clock/160.0)
+        if mode==1:gap*=0.61+0.42*sin(spawn_id*1.7)
+        if mode==2:gap*=2.5
+        if mode==0 and spawn_id%4==0:gap*=0.64
+        demand=gap
+    for r in (2 if second else 1):
+        cooldown[r]=maxf(0,cooldown[r]-delta)
+        var departure=false
+        for a in planes:
+            if a.phase=="out" and a.path.is_empty() and (a.r==r or a.r==1):departure=true
+        if (primary or r==1) and not departure and cooldown[r]==0 and pending>0 and new_plane(r):pending-=1
+    block_count=0
+    for a in planes.duplicate():
+        tick(a,delta)
+        if a.block>=5:block_count+=1
+    var full=not gates.is_empty()
+    for g in gates:
+        var occupied=false
+        for a in planes:
+            if a.g==g and a.phase in ["unload","wait","load"]:occupied=true
+        if not occupied:full=false
+    if block_count>1 and speed>1 and mode<2:speed=1
+    if block_count>=4 and full and mode<2:
+        lose=true
+        save_run()
+        paused=true
+        cue("warn")
+
+func save_run():
+    if plan in [0,3]:rail_close(false)
+    if tool=="geometry":cancel_edit()
+    if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
+    if check:savefile="user://verify-only.save"
+    var f=FileAccess.open(savefile,FileAccess.WRITE)
+    if not f:return
+    var data={}
+    for key in "site mode manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed".split(" "):
+        data[key]=get(key)
+    f.store_var(data)
+    f.close()
+    saved=true
+
+func load_run():
+    reset()
+    var f=FileAccess.open(savefile,FileAccess.READ)
+    if not f:
+        home()
+        return
+    var data=f.get_var()
+    f.close()
+    if not data is Dictionary:
+        home()
+        return
+    for key in data:set(key,data[key])
+    if savefile.ends_with("airport_v3.save"):fresh()
+    set_site(site)
+    refresh_slots()
+    for i in 4:
+        if transit[i] and sitepos[i]==Vector2.ZERO:
+            if i in [0,3]:sitepos[i]=Vector2(260,650+30*i)
+            elif coastal():sitepos[i]=pt(coasts[str(site)][i-1])
+            else:transit[i]=false
+    if not data.has("rail_nodes"):
+        for i in [0,3]:
+            if transit[i]:
+                rail_nodes.append({"i":i,"h":levels[i],"p":sitepos[i],"id":station_seq,"local":false,"rate":freq[i]})
+                tracks.append({"i":i,"h":levels[i],"src":3 if sitepos[i].x<720 else 7,"to":-1,"station":station_seq,"local":false})
+                station_seq+=1
+    for e in tracks.duplicate():
+        if e.station<0:tracks.erase(e)
+    rail_sync()
+    var old=segments.duplicate()
+    segments=[]
+    for ab in old:link(ab[0],ab[1])
+    for a in planes:
+        if a.phase=="park" and not a.has("bay"):
+            a.phase="unload"
+            a.p=slot_pos(a.g)
+            if not park_route(a):depart(a)
+    screen="play"
+    paused=true
+
+func _notification(what):
+    if what==NOTIFICATION_WM_CLOSE_REQUEST:
+        save_run()
+
+func activate(key):
+    cue()
+    if key in ["bus_service","mono_service"]:
+        var room=satellite(selected_sat)
+        if tool=="pier" and not room.is_empty() and not buildings().is_empty():
+            room.mono=key=="mono_service"
+            cue("link")
+        return
+    if key=="hub":
+        if mode!=3 and history<500:
+            cue("warn")
+            return
+        tool="hub"
+        paused=true
+        return
+    if key.begins_with("hut"):
+        hub_kind=int(key.right(1))
+        return
+    if key=="mirror":
+        mirror_pick=not mirror_pick
+        mirror_id=-1
+        chosen=-1
+        return
+    if key=="geometry":
+        if mode!=3 and renew<=0:notice("locked","warn")
+        else:start_edit()
+        return
+    if key=="discard":
+        cancel_edit()
+        return
+    if key=="apply_edit":
+        finish_edit()
+        return
+    if key.begins_with("shape"):
+        mirror_pick=false
+        var idx=int(key.right(1))
+        if mode==3 or idx<=form_count():chosen=-1 if chosen==idx else idx
+        else:cue("warn")
+        return
+    if key.begins_with("space"):
+        spacing=int(key.right(1))
+        if chosen<0 and tool=="layout":chosen=0
+        return
+    if key.begins_with("slot"):
+        savefile=files[int(key.substr(4))]
+        load_run()
+        return
+    if key.begins_with("city"):
+        map_page(int(key.right(1)))
+        return
+    if key.begins_with("site"):
+        set_site(int(key.substr(4)))
+        cue("ping",0.8)
+        return
+    if key in ["mode0","mode1","mode2","mode3"]:
+        mode=int(key.right(1))
+        return
+    if key=="transit":
+        tool="" if tool=="transit" else "transit"
+        return
+    if key in SERVICES:
+        var i=SERVICES.find(key)
+        if not service_ok(i):
+            notice("locked","warn")
+            return
+        plan=i
+        pick=sitepos[i]
+        rate=freq[i]
+        tier=levels[i]
+        if i in [0,3]:rail_open()
+        paused=true
+        return
+    if key.begins_with("tier"):
+        tier=int(key.right(1))
+        rail_selected=-1
+        rail_remove=false
+        return
+    if key.begins_with("rate"):
+        rate=int(key.right(1))
+        if plan in [0,3] and rail_selected>=0:by_id(rail_selected).rate=rate
+        return
+    match key:
+        "railtype":
+            if plan==0:regional=not regional
+        "railremove":rail_remove=not rail_remove
+        "cancel":
+            if plan in [0,3]:rail_close(false)
+            else:plan=-1
+        "remove":
+            if mode!=1:
+                transit[plan]=false
+                sitepos[plan]=Vector2.ZERO
+                waiting[plan]=0
+                plan=-1
+        "confirm":
+            if plan in [0,3]:
+                rail_close(true)
+                return
+            if valid_site(pick):
+                sitepos[plan]=pick
+                transit[plan]=true
+                levels[plan]=tier
+                freq[plan]=rate
+                notice(SERVICES[plan],"ramp")
+                plan=-1
+            else:cue("warn")
+        "home":
+            save_run()
+            home()
+        "new":
+            mode=0
+            map_page(city)
+        "modes":screen="modes"
+        "atlas":screen="map"
+        "archive":screen="archive"
+        "older":page+=1
+        "newer":page-=1
+        "language":
+            lang=1-lang
+            options()
+        "resolution":
+            res=(res+1)%SIZES.size()
+            window(false)
+            options()
+        "lesson":
+            set_site(2)
+            mode=0
+            begin(true)
+        "resume":load_run()
+        "settings":
+            return_to=screen
+            screen="prefs"
+        "back":screen=return_to
+        "audio":
+            sound=not sound
+            options()
+            if sound:cue("link")
+        "wide":
+            window(not fullscreen())
+            options()
+        "exit":
+            save_run()
+            get_tree().quit()
+        "random":map_page(randi_range(0,2))
+        "dice":set_site(city*5+randi_range(0,4))
+        "begin":
+            begin()
+            save_run()
+        "reset":begin()
+        "ready":
+            if not primary and not second:
+                notice("runway","warn")
+                return
+            if slot_list().is_empty():
+                notice("grow","warn")
+                return
+            if lesson==1:
+                plan_roads()
+                tool="bridge"
+                return
+            if lesson==2:
+                place_gate(0)
+                place_gate(1)
+                tool=""
+                return
+            if not linked():plan_roads()
+            if gates.is_empty():
+                for k in slot_list().slice(0,2):place_gate(k)
+            if not linked():notice("taxi","warn")
+            else:
+                lesson=0
+                paused=false
+                tool=""
+                cue("ramp")
+        "pause":
+            paused=not paused
+            tool=""
+        "fast":speed=(speed+1)%4
+        "taxi","bridge","erase":
+            if key=="erase" and mode==1:
+                notice("locked","warn")
+                return
+            tool="" if tool==key else key
+        "grow":
+            if terminal<5 and (mode==3 or terminal<3 or history>=[0,0,0,1000,6000][terminal]):
+                if mode==3:shift=minf(shift,368-(terminal+1)*72)
+                if shift+72*(terminal+1)>383:
+                    notice("locked","warn")
+                    return
+                terminal+=1
+                tool="bridge"
+                cue("ramp")
+            else:notice("locked","warn")
+        "strip":
+            paused=true
+            tool="" if tool=="strip" else "strip"
+        "pad","depot":
+            paused=true
+            tool=key if tool!=key else ""
+        "apron":
+            if stand_count<6:stand_count+=1
+            else:notice("locked","warn")
+        "hangar":
+            if (history>=300 or mode==3) and not hangar:
+                if not linked():plan_roads()
+                if not linked() or feeder()==null:
+                    notice("taxi","warn")
+                    return
+                hangar=true
+                cue("ramp")
+            else:notice("locked","warn")
+        "catalog":
+            if mode!=3 and history<300:
+                notice("locked","warn")
+                return
+            tool="layout"
+            chosen=0
+            paused=true
+            if mode==3 or renew>0:start_edit()
+        "layout","pier":
+            mirror_pick=false
+            chosen=-1
+            if key=="pier" and mode!=3 and piers<1 and wings.is_empty():
+                notice("locked","warn")
+                return
+            tool="" if tool==key else key
+            paused=true
+        "runway":
+            if mode==3 and not primary:
+                primary=true
+                tool=""
+                cue("ramp")
+                return
+            if (mode==3 or permits>0):tool="runway"
+            else:notice("locked","warn")
+        "extend":
+            if runway<2 and (mode==3 or permits>0):
+                if mode!=3:permits-=1
+                runway+=1
+                cue("ramp")
+            tool=""
+        "parallel":
+            if not second and (mode==3 or permits>0):
+                second=true
+                if mode!=3:permits-=1
+                cue("ramp")
+            tool=""
+        "renew":
+            if terminal==0:return
+            if mode==3:
+                styled=(styled+1)%10
+                facade=int(styled>0)
+                cue('reward')
+            elif renew>0:
+                renew-=1
+                facade+=1
+                terminal=mini(mini(5,floori((383-shift)/72.0)),maxi(terminal,power()+1))
+                styled=form_count()
+                cue("reward")
+            elif form_count()>0 and mode!=1:
+                styled=(styled+1)%(form_count()+1)
+            else:notice("locked","warn")
+
+func remove_road():
+    if undo.is_empty() or mode==1:
+        notice("locked","warn")
+        return
+    var item=undo.pop_back()
+    var original=segments.duplicate()
+    var old_graph=graph
+    var old=segments.slice(0,item[0])
+    graph={}
+    segments=[]
+    if mode!=3:stock+=item[1]
+    for ab in old:link(ab[0],ab[1])
+    if hangar and mode!=3 and feeder()==null:
+        graph=old_graph
+        segments=original
+        undo.append(item)
+        stock-=item[1]
+        notice("taxi","warn")
+        return
+    cue("undo")
+    if not linked():paused=true
+
+func unbuild(p):
+    erase_at(p,false)
+
+func erase_at(p,preview):
+    if mode==1:return
+    for k in custom:
+        if not gates.has(k):continue
+        var q=slot_pos(k)
+        var base=roots.get(k,q+Vector2(0,46))
+        for w in wings:
+            if w.id==floori(k/100.0):base=q-w.get("offset",Vector2(42*w.side,-8))
+        var mid=base.lerp(q,.55)+(q-base).normalized().orthogonal()*5
+        if p.distance_to(q)<17 or p.distance_to(Geometry2D.get_closest_point_to_segment(p,mid,q))<9:
+            if preview:stroke([base,mid,q],CORAL,8)
+            elif not gate_busy(k) and (mode==3 or gates.size()>1):
+                gates.erase(k)
+                if manual.erase(k):refresh_slots()
+                if mode!=3:bridges+=1
+                cue("undo")
+            return
+    if mode==3:
+        for w in wings:
+            if w.has("link_from") and p.distance_to(Geometry2D.get_closest_point_to_segment(p,w.link_from,w.root))<11:
+                if preview:line(w.link_from,w.root,CORAL,13)
+                else:
+                    w.erase("link_from")
+                    w.owner=-1
+                    selected_sat=w.id
+                    refresh_slots()
+                    cue("undo")
+                return
+        var width=360+runway*84
+        for r in 2:
+            if not (primary if r==0 else second):continue
+            var strip=Rect2(720-width,320-120*r-22,width*2,44)
+            if flanked:strip=Rect2(strip_x(r)-22,138-30*runway,44,624+60*runway)
+            var ab=axis(r)
+            if p.distance_to(Geometry2D.get_closest_point_to_segment(p,ab[0],ab[1]))>22:continue
+            if preview:
+                line(ab[0],ab[1],Color(CORAL,.62),44)
+                return
+            axes[r]=[]
+            if r==0:primary=false
+            else:second=false
+            cooldown[r]=0.0
+            for a in planes.duplicate():
+                if a.r==r:planes.erase(a)
+            if not primary and not second:
+                runway=0
+                pending=0
+                demand=.1
+            paused=true
+            cue("undo")
+            return
+        if terminal>0 and designs.has(0) and hull(buildings()[0]).has_point(p):
+            if preview:draw_rect(hull(buildings()[0]),CORAL,false,3)
+            else:clear_building(0)
+            return
+        if terminal>0:
+            var roof=Rect2(720+shift-72*terminal,547,144*terminal,45)
+            var lobby=Rect2(676+shift,560,88,56)
+            if (pose(buildings()[0])*roof).has_point(p):
+                if preview:
+                    draw_rect(pose(buildings()[0])*roof,CORAL,false,3)
+                    return
+                clear_building(0)
+                return
+        for b in extras:
+            if hull(b).has_point(p):
+                if preview:draw_rect(hull(b),CORAL,false,3)
+                else:clear_building(b.id)
+                return
+        for w in wings:
+            var end=wing_node(w,w.n)
+            var over=false
+            for j in w.n:
+                if p.distance_to(Geometry2D.get_closest_point_to_segment(p,wing_node(w,j),wing_node(w,j+1)))<13:over=true
+            if over:
+                if preview:stroke(wing_path(w),CORAL,10)
+                else:clear_building(w.id)
+                return
+    for i in gates.keys():
+        if custom.has(i):continue
+        var q=slot_pos(i)
+        var tip=q+Vector2(21 if i%2 else -21,35)
+        if p.distance_to(q)<28 or p.distance_to(tip)<21 or p.distance_to(tip+Vector2(0,17))<11:
+            if preview:ring(tip,18,CORAL,3)
+            elif not gate_busy(i) and (mode==3 or gates.size()>1):
+                gates.erase(i)
+                if mode!=3:bridges+=1
+                cue("undo")
+            else:cue("warn")
+            return
+    var best=11.0
+    var target=null
+    for e in segments:
+        var dist=p.distance_to(Geometry2D.get_closest_point_to_segment(p,e[0],e[1]))
+        if dist<best:
+            best=dist
+            target=e
+    if target!=null:
+        if preview:
+            line(target[0],target[1],CORAL,15)
+            return
+        var keep=segments.duplicate()
+        keep.erase(target)
+        segments=[]
+        graph={}
+        undo=[]
+        for e in keep:link(e[0],e[1])
+        if mode!=3:stock+=1
+        paused=true
+        cue("undo")
+        return
+    if mode!=3:return
+    var bounds=[Rect2(depot-Vector2(53,28),Vector2(106,55))]
+    var valid=[hangar]
+    for i in stand_count:
+        bounds.append(Rect2(stand_pos(i)-Vector2(23,27),Vector2(46,54)))
+        valid.append(true)
+    for i in bounds.size():
+        if valid[i] and bounds[i].has_point(p):
+            if preview:
+                draw_rect(bounds[i],CORAL,false,3)
+                return
+            match i:
+                0:
+                    hangar=false
+                    stored=0
+                _:
+                    for flight in planes:
+                        if flight.g>=REMOTE or flight.phase=="park":return
+                    var left=[]
+                    for k in stand_count:
+                        if k!=i-1:left.append(stand_pos(k))
+                    pads=left
+                    stand_count-=1
+                    parked=mini(parked,stand_count)
+            paused=true
+            for a in planes.duplicate():
+                if (a.g>=0 and a.g<REMOTE and not gates.has(a.g)) or (a.r==1 and not second):planes.erase(a)
+            cue("undo")
+            return
+
+func press(p):
+    for a in areas:
+        if a[0].has_point(p):
+            activate(a[1])
+            return
+    for h in hits:
+        if p.distance_to(h[0])<=h[1]:
+            activate(h[2])
+            return
+    if screen!="play" or lose:return
+    if plan in [0,3]:
+        rail_press(p)
+        return
+    if plan>=0:
+        if mode!=1 or not transit[plan]:
+            var q=locate(p)
+            if valid_site(q):pick=q
+            else:cue("warn")
+        return
+    if tool=="geometry" and absf(p.y-828)<35 and p.x>476 and p.x<964:
+        gesture=11
+        twist(p)
+        return
+    p=world_pos(p)
+    if tool=="hub":
+        hub_press(p)
+        return
+    if tool=="geometry":
+        edit_press(p)
+        return
+    if mode==3 and lesson==0 and tool in ["","layout","taxi"] and (tool!="layout" or (chosen<0 and not mirror_pick)):
+        for b in buildings():
+            if design(b)[0]!=9:continue
+            var n=arm_at(b,p)
+            if n>=0:
+                start_edit()
+                editing=b.id
+                gesture=n
+                return
+    if tool=="bridge" and lesson==0:
+        bridge_click(p)
+        return
+    if tool=="pier":
+        pier_origin=p
+        return
+    if tool not in ["layout","pier","strip","erase","pad","depot"] and road_press(p):return
+    if tool=="strip":
+        runway_drag(p)
+        return
+    if tool in ["pad","depot"]:
+        support_click(p.snapped(Vector2(6,6)))
+        return
+    if tool=="layout":
+        if mirror_pick:copy_hall(p)
+        else:layout_click(p)
+        return
+    if tool=='erase':
+        unbuild(p)
+        return
+    if lesson==1:
+        plan_roads()
+        tool="bridge"
+        return
+    if lesson==2:
+        place_gate(0)
+        place_gate(1)
+        tool=""
+        return
+    if lesson==3:
+        activate("ready")
+        return
+    for k in custom:
+        if p.distance_to(custom[k])<19:
+            place_gate(k)
+            return
+    if designs.is_empty() and extras.is_empty() and wings.is_empty() and terminal>0 and p.y>=548 and p.y<=611 and absf(p.x-720-shift)<=72*terminal and paused and (mode!=1 or clock==0) and (mode==3 or planes.is_empty()) and not pier:
+        dragging_hall=true
+        return
+    if tool=="bridge" or tool=="erase" or (p.y>=472 and p.y<=553):
+        for i in slot_list():
+            if p.distance_to(slot_pos(i)+Vector2(0,10))<39:
+                if tool=="erase" and gates.has(i) and not gate_busy(i) and mode!=1 and gates.size()>1:
+                    gates.erase(i)
+                    bridges+=1
+                    cue("undo")
+                elif tool!="erase":
+                    place_gate(i)
+                return
+    if (tool=="taxi" or tool=="") and (mode==3 or (p.y>(145 if flanked else 284) and p.y<482)):
+        drag=true
+        drag_from=snap(p)
+        draw_path=[drag_from]
+        tool="taxi"
+
+const WORLD=Rect2(-720,-450,2880,1800)
+const MID=Vector2(720,450)
+var eye=MID
+var zoom_level=1.0
+var painting=false
+var pan_drag=false
+var pointer=Vector2.ZERO
+var fingers={}
+var pinching=false
+var touch_start=Vector2.ZERO
+var touch_active=false
+var touch_pan=false
+var touch_time=0
+var mirror_id=-1
+var mirror_pick=false
+
+func editable():
+    return screen=="play" and plan<0 and not lose and lesson==0
+
+func camera():
+    if not editable():return Transform2D.IDENTITY
+    return Transform2D(0,Vector2.ONE*zoom_level,0,MID-eye*zoom_level)
+
+func world_pos(p):
+    return camera().affine_inverse()*p
+
+func view_matrix(xf):
+    draw_set_transform_matrix(camera()*xf if painting else xf)
+
+func view_pose(p,rot=0.0,scale1=Vector2.ONE):
+    view_matrix(Transform2D(rot,scale1,0,p))
+
+func move_view(p,ratio=1.0,delta=Vector2.ZERO):
+    if not editable():return
+    var anchor=world_pos(p-delta)
+    zoom_level=clampf(zoom_level*ratio,.5,3.8)
+    var half=MID/zoom_level
+    eye=(anchor-(p-MID)/zoom_level).clamp(WORLD.position+half,WORLD.end-half)
+    hover=world_pos(p)
+
+func ground(p):
+    if not WORLD.has_point(p):return false
+    var px=Vector2i(p-WORLD.position)
+    return land.get_pixel(px.x,px.y).r>=.7
+
+func touch_mouse(pos,down):
+    var ev=InputEventMouseButton.new()
+    ev.position=pos
+    ev.button_index=MOUSE_BUTTON_LEFT
+    ev.pressed=down
+    _input(ev)
+
+func touch_input(e):
+    if e is InputEventScreenTouch:
+        if e.pressed:
+            fingers[e.index]=e.position
+            if fingers.size()==1:
+                touch_start=e.position
+                touch_time=Time.get_ticks_msec()
+                touch_active=false
+                touch_pan=false
+            else:
+                pinching=true
+                if touch_active:
+                    sketch=[]
+                    drag=false
+                    dragging_hall=false
+                    pier_origin=Vector2.INF
+                    gesture=-1
+                    rail_src=-1
+                    end_road()
+                    draw_path=[]
+                    touch_active=false
+        else:
+            fingers.erase(e.index)
+            if not pinching and not touch_pan and not e.canceled:
+                if not touch_active:touch_mouse(touch_start,true)
+                touch_mouse(e.position,false)
+            if fingers.is_empty():pinching=false
+        return
+    if not fingers.has(e.index):return
+    var old=fingers.values()
+    var prev=fingers[e.index]
+    fingers[e.index]=e.position
+    if pinching:
+        if fingers.size()==2:
+            var pair=fingers.values()
+            var center=(pair[0]+pair[1])*.5
+            move_view(center,pair[0].distance_to(pair[1])/maxf(old[0].distance_to(old[1]),1),center-(old[0]+old[1])*.5)
+        return
+    if not touch_active and not touch_pan:
+        if touch_start.distance_to(e.position)<9:return
+        touch_pan=editable() and tool=="" and Time.get_ticks_msec()-touch_time<330
+        if not touch_pan:
+            touch_mouse(touch_start,true)
+            touch_active=true
+    if touch_pan:move_view(e.position,1,e.position-prev)
+    else:
+        var ev=InputEventMouseMotion.new()
+        ev.position=e.position
+        ev.relative=e.position-prev
+        _input(ev)
+
+func handle_view(e):
+    if e is InputEventScreenTouch or e is InputEventScreenDrag:
+        touch_input(e)
+        return true
+    if not editable():return false
+    if e is InputEventMagnifyGesture:
+        move_view(e.position,e.factor)
+        return true
+    if e is InputEventPanGesture:
+        move_view(e.position,exp(-e.delta.y*.09) if e.ctrl_pressed else 1,Vector2.ZERO if e.ctrl_pressed else -e.delta*26)
+        return true
+    if e is InputEventMouseButton:
+        if e.button_index==MOUSE_BUTTON_MIDDLE:
+            pan_drag=e.pressed
+            return true
+        if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+            move_view(e.position,pow(1.15,(1 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -1)*maxf(.15,e.factor)))
+            return true
+    if e is InputEventMouseMotion and pan_drag:
+        move_view(e.position,1,e.relative)
+        return true
+    if e is InputEventKey and e.pressed and e.keycode==KEY_0:
+        eye=MID
+        zoom_level=1
+        return true
+    return false
+
+func _input(event):
+    if handle_view(event):return
+    if event is InputEventMouse:pointer=event.position
+    if event is InputEventKey and event.pressed and not event.echo:
+        if event.keycode==KEY_ESCAPE:
+            sketch=[]
+            if tool=="geometry":
+                cancel_edit()
+                return
+            if screen=="prefs":activate("back")
+            elif screen=="modes":screen="map"
+            elif plan>=0:activate("cancel")
+            elif screen=="play" and tool!="":tool=""
+            elif screen!="home":activate("home")
+        if screen=="play" and not lose and plan<0 and tool!="geometry":
+            if event.keycode==KEY_SPACE:activate("ready" if paused else "pause")
+            if event.keycode==KEY_Z and event.ctrl_pressed:remove_road()
+            if event.keycode==KEY_F:activate("fast")
+        if event.keycode==KEY_F11:activate("wide")
+    if event is InputEventMouseMotion:
+        hover=world_pos(event.position)
+        if gesture>=0:twist(pointer if gesture==11 else hover)
+        if bending:road_move(hover)
+        if not sketch.is_empty():sketch[1]=hover
+        if dragging_hall:
+            shift=clampf(snappedf(hover.x-720,24),-120,minf(120,368-terminal*72))
+        if drag:draw_path=subdivide(drag_from,snap(hover))
+    if event is InputEventMouseButton:
+        if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+            end_road()
+            pier_origin=Vector2.INF
+            if tool=="geometry":cancel_edit()
+            if plan>=0:activate("cancel")
+            sketch=[]
+            drag=false
+            tool=""
+            draw_path=[]
+        if event.button_index!=MOUSE_BUTTON_LEFT:return
+        if event.pressed:
+            gesture_start=event.position
+            hover=world_pos(event.position)
+            press(event.position)
+        elif rail_src>=0:rail_release(event.position)
+        elif hold_id!="":end_road()
+        elif pier_origin!=Vector2.INF:
+            hover=world_pos(event.position)
+            var origin=pier_origin
+            pier_origin=Vector2.INF
+            if tool=="pier":
+                if origin.distance_to(hover)>26:join_pier(origin,hover)
+                else:pier_click(origin)
+        elif gesture>=0:
+            if gesture==11 or (gesture!=10 and event.position.distance_to(gesture_start)>3):twist(event.position if gesture==11 else world_pos(event.position))
+            gesture=-1
+        elif not sketch.is_empty():finish_strip(world_pos(event.position))
+        elif dragging_hall:
+            dragging_hall=false
+            cue("ramp")
+        elif drag:
+            drag=false
+            var end=snap(world_pos(event.position))
+            if end==drag_from and segments.is_empty():plan_roads()
+            elif not commit(subdivide(drag_from,end)):notice("taxi","warn")
+            draw_path=[]
+
+func _process(delta):
+    t+=delta
+    if hold_id!="":
+        hold_time+=delta
+        if hold_time>=.37 and not bending:
+            bending=true
+            previous_pause=paused
+            paused=true
+            cue("link")
+    flash_timer-=delta
+    if screen=="play" and not paused:
+        var left=minf(delta,0.12)*SPEED[speed]
+        while left>0:
+            var dt=minf(left,0.05)
+            simulate(dt)
+            left-=dt
+        last_save+=delta
+        if last_save>20:
+            save_run()
+            last_save=0
+    hum.volume_db=-80 if not sound or check else (-29 if screen=="play" and not paused else -42)
+    queue_redraw()
+
+func disk(p,r,c):draw_circle(p,r,c,true,-1,true)
+func line(a,b,c,w=2.0):draw_line(a,b,c,w,true)
+func stroke(v,c,w=2.0):
+    draw_polyline(PackedVector2Array(v),c,w,true)
+func rect(x,y,w,h,c):draw_rect(Rect2(x,y,w,h),c)
+func poly(points,c):draw_colored_polygon(PackedVector2Array(points),c)
+func box(x,y,w,h,r,c):
+    var pts2=PackedVector2Array()
+    for j in 4:
+        var center=[Vector2(x+w-r,y+r),Vector2(x+w-r,y+h-r),Vector2(x+r,y+h-r),Vector2(x+r,y+r)][j]
+        for i in 7:pts2.append(center+Vector2.from_angle((j-1+i/6.0)*PI*0.5)*r)
+    draw_colored_polygon(pts2,c)
+func dashed(a,b,c,width=2.0,space=12.0):
+    draw_dashed_line(a,b,c,width,space,true,true)
+func ring(p,r,c,w=2.0,f=1.0):
+    draw_arc(p,r,-PI/2,TAU*f-PI/2,64,c,w,true)
+
+func aircraft(p,ang,sc,c,detail=true):
+    var shape=PackedVector2Array([Vector2(24,0),Vector2(21,-2.4),Vector2(16,-3.6),Vector2(6,-3.6),Vector2(-4,-21),Vector2(-7,-21),Vector2(-4,-3.5),Vector2(-15,-2.7),Vector2(-20,-8),Vector2(-22,-8),Vector2(-20,0),Vector2(-22,8),Vector2(-20,8),Vector2(-15,2.7),Vector2(-4,3.5),Vector2(-7,21),Vector2(-4,21),Vector2(6,3.6),Vector2(16,3.6),Vector2(21,2.4)])
+    if detail:
+        view_pose(p+Vector2(2.5,4)*sc,ang,Vector2.ONE*sc)
+        poly(shape,Color(0.08,0.15,0.24,0.22))
+    view_pose(p,ang,Vector2.ONE*sc)
+    if detail:
+        box(-1,-12,7,3,1,INK)
+        box(-1,9,7,3,1,INK)
+        var edge=shape.duplicate()
+        edge.append(shape[0])
+        stroke(edge,INK,2.1)
+    poly(shape,c)
+    if detail:
+        rect(-19,-1.9,6,3.8,CORAL)
+        line(Vector2(15,-2.6),Vector2(15,2.6),INK,1.8)
+    view_pose(Vector2.ZERO)
+
+func icon(tag,p,c,sz=1.0):
+    if tag=="plane":
+        aircraft(p,-PI/4,sz*0.69,c,false)
+        return
+    view_pose(p,0,Vector2.ONE*sz)
+    match tag:
+        "mirror":
+            for y in [-1,1]:poly([Vector2(-15,y*5),Vector2(15,y*5),Vector2(0,y*17)],c)
+            dashed(Vector2(-19,0),Vector2(19,0),c,2,4)
+        "shuttle":
+            box(-14,-10,28,18,4,c)
+            for x in [-10,-3,4]:rect(x,-7,5,7,LIGHT)
+            for x in [-8,8]:disk(Vector2(x,9),3.5,c)
+        "play","new","begin","ready":poly([Vector2(-9,-15),Vector2(16,0),Vector2(-9,15)],c)
+        "pause":rect(-10,-13,7,26,c);rect(3,-13,7,26,c)
+        "fast":
+            for i in [0,12]:poly([Vector2(i-13,-10),Vector2(i,0),Vector2(i-13,10)],c)
+        "home","back":stroke([Vector2(6,-12),Vector2(-7,0),Vector2(6,12)],c,4)
+        "reset","resume":
+            draw_arc(Vector2.ZERO,12,PI*1.15,PI*2.93,32,c,3,true)
+            poly([Vector2(-14,-14),Vector2(-14,0),Vector2(-2,-5)],c)
+        "sun","normal":
+            disk(Vector2.ZERO,7,c)
+            for i in 8:line(Vector2.from_angle(i*PI/4)*11,Vector2.from_angle(i*PI/4)*16,c,2.5)
+        "extreme":poly([Vector2(0,-16),Vector2(6,-5),Vector2(14,-5),Vector2(0,14),Vector2(-14,-5),Vector2(-6,-5)],c)
+        "confirm":stroke([Vector2(-12,-1),Vector2(-4,8),Vector2(13,-10)],c,4)
+        "underground":
+            line(Vector2(-16,-9),Vector2(16,-9),c,3)
+            ring(Vector2(0,4),9,c,3)
+            line(Vector2(-4,5),Vector2(4,5),c,3)
+        "regional":
+            box(-13,-12,26,21,4,c)
+            for x in [-9,1]:rect(x,-8,8,7,SKY if c==LIGHT else LIGHT)
+            for x in [-8,8]:disk(Vector2(x,12),3,c)
+        "high","ground":
+            var y=-7 if tag=="high" else 6
+            line(Vector2(-15,12),Vector2(15,12),c,2)
+            line(Vector2(-15,y),Vector2(15,y),c,6)
+            for x in [-9,9]:line(Vector2(x,y),Vector2(x,12),c,3)
+        "one","two","three":
+            for i in ["one","two","three"].find(tag)+1:rect(-11+i*9,10-(i+1)*7,6,(i+1)*7,c)
+        "hub":
+            box(-15,-11,30,23,3,c)
+            for x in [-9,0,9]:rect(x-2,-6,4,10,LIGHT)
+        "transit":
+            for u in [Vector2(-12,9),Vector2(0,-12),Vector2(12,9)]:
+                line(Vector2.ZERO,u,c,3)
+                disk(u,4.5,c)
+            disk(Vector2.ZERO,4,c)
+        "metro":
+            box(-11,-14,22,24,6,c)
+            box(-8,-10,16,9,2,CORAL if c==LIGHT else LIGHT)
+            for s in [-1,1]:
+                disk(Vector2(6*s,5),2,LIGHT if c!=LIGHT else CORAL)
+                line(Vector2(6*s,9),Vector2(10*s,15),c,3)
+        "rail":
+            poly([Vector2(-16,7),Vector2(-6,-6),Vector2(1,-10),Vector2(15,-10),Vector2(15,5),Vector2(-7,9)],c)
+            stroke([Vector2(-6,0),Vector2(1,-6),Vector2(14,-6)],LIGHT if c!=LIGHT else CORAL,3)
+            line(Vector2(-15,13),Vector2(14,10),c,2.5)
+        "cargo","ferry":
+            poly([Vector2(-17,-1),Vector2(17,-1),Vector2(11,8),Vector2(-10,8)],c)
+            if tag=="cargo":
+                for i in 3:rect(-12+i*9,-10,7,7,c)
+                rect(-3,-16,7,5,c)
+            else:
+                box(-11,-8,22,5,2,c)
+                rect(-6,-14,12,4,c)
+            stroke([Vector2(-14,13),Vector2(-7,11),Vector2(0,13),Vector2(7,11),Vector2(14,13)],c,2)
+        "creative":
+            line(Vector2(-11,11),Vector2(5,-5),c,6)
+            for pt in [Vector2(9,-10),Vector2(-8,-8),Vector2(10,7)]:
+                var r=5 if pt.x==9 else 3
+                poly([pt+Vector2(0,-r*1.35),pt+Vector2(r*.38,-r*.38),pt+Vector2(r,0),pt+Vector2(r*.38,r*.38),pt+Vector2(0,r*1.35),pt+Vector2(-r*.38,r*.38),pt+Vector2(-r,0),pt+Vector2(-r*.38,-r*.38)],c)
+        "open":
+            for i in [-1,1]:ring(Vector2(i*8,0),8,c,3.3)
+        "settings":
+            for i in [-1,0,1]:
+                line(Vector2(-14,i*10),Vector2(14,i*10),c,2.5)
+                disk(Vector2(-6 if i==0 else 6,i*10),4.6,c)
+        "audio","mute":
+            poly([Vector2(-15,-5),Vector2(-9,-5),Vector2(-3,-12),Vector2(-3,12),Vector2(-9,5),Vector2(-15,5)],c)
+            if tag=="audio":
+                for r in [8,14]:draw_arc(Vector2(-2,0),r,-0.9,0.9,16,c,2.5,true)
+            else:
+                line(Vector2(4,-5),Vector2(14,5),c,3)
+                line(Vector2(4,5),Vector2(14,-5),c,3)
+        "exit":
+            draw_arc(Vector2.ZERO,12,-1.05,PI+1.05,28,c,3,true)
+            line(Vector2(0,-15),Vector2(0,2),c,3)
+        "wide":
+            for x in [-1,1]:
+                for y in [-1,1]:stroke([Vector2(6*x,12*y),Vector2(14*x,12*y),Vector2(14*x,5*y)],c,3)
+        "dice","random":
+            draw_rect(Rect2(-12,-12,24,24),c,false,2.5,true)
+            for i in [-1,1]:
+                for j in [-1,1]:disk(Vector2(i*6,j*6),2,c)
+            disk(Vector2.ZERO,2,c)
+        "taxi":
+            stroke([Vector2(-14,10),Vector2(-5,10),Vector2(6,-10),Vector2(14,-10)],c,4)
+            for s in [-1,1]:disk(Vector2(s*14,-s*10),3.5,c)
+        "bridge":
+            stroke([Vector2(-11,10),Vector2(-11,-2),Vector2(7,-10),Vector2(12,-5)],c,5)
+            rect(-16,8,10,5,c)
+            disk(Vector2(12,-5),4,c)
+        "grow","pier":
+            rect(-15,3,30,9,c)
+            for i in [-1,1]:rect(i*10-3,-9,6,13,c)
+            if tag=="grow":
+                line(Vector2(0,-15),Vector2(0,-3),c,2.5)
+                line(Vector2(-6,-9),Vector2(6,-9),c,2.5)
+        "hangar":
+            stroke([Vector2(-13,11),Vector2(-13,-5),Vector2(0,-13),Vector2(13,-5),Vector2(13,11)],c,3)
+            rect(-8,0,16,11,c)
+        "runway","parallel","extend":
+            for i in [-1,1]:rect(-15,i*7-2,30,4,c)
+            if tag!="parallel":
+                for i in [-1,0,1]:rect(i*10-3,-1,6,2,c)
+        "apron":
+            for i in [-1,0,1]:stroke([Vector2(i*10-4,-10),Vector2(i*10-4,10),Vector2(i*10+4,10),Vector2(i*10+4,-10)],c,2)
+        "locked":
+            ring(Vector2(0,-4),7,c,3)
+            box(-11,-3,22,16,3,c)
+        "erase":
+            stroke([Vector2(-12,5),Vector2(2,-12),Vector2(14,-2),Vector2(3,11),Vector2(-5,11),Vector2(-12,5)],c,3)
+            line(Vector2(-6,-2),Vector2(5,7),c,3)
+        "lesson":
+            ring(Vector2(-2,-3),10,c,2)
+            line(Vector2(-2,-6),Vector2(-2,8),c,4)
+            box(-5,3,17,12,4,c)
+        "renew","star":
+            for a in [0.0,PI/2,PI,PI*1.5]:poly([Vector2.from_angle(a)*17,Vector2.from_angle(a+PI/2)*6,Vector2.from_angle(a+PI)*5,Vector2.from_angle(a-PI/2)*6],c)
+        "center":
+            rect(-14,0,7,12,c);rect(-5,-12,10,24,c);rect(7,-5,7,17,c)
+    view_pose(Vector2.ZERO)
+
+func button(p,tag,r=29.0,active=false,action="",locked=false):
+    var key=tag if action=="" else action
+    hits.append([p,r+4,key])
+    var rr=r+2 if pointer.distance_to(p)<r else r
+    disk(p+Vector2(0,3),rr+1,SHADE)
+    disk(p,rr,CORAL if active else LIGHT)
+    icon(tag,p,LIGHT if active else (Color("9fa7a5") if locked else INK),rr/29.0)
+    if locked:
+        disk(p+Vector2(16,14),10,INK)
+        icon("locked",p+Vector2(16,14),LIGHT,0.45)
+
+func runway_draw(y):
+    var hw=360+runway*84
+    box(720-hw-6,y-28,hw*2+12,56,7,Color("cad0ca"))
+    box(720-hw,y-22,hw*2,44,4,INK)
+    for s in [-1,1]:
+        var x=720+s*(hw-38)
+        for i in [-3,-2,-1,1,2,3]:
+            rect(x-13,y+i*4.8-1.4,26,2.8,LIGHT)
+        for i in [-1,1]:rect(720+s*(hw-110)-12,y+i*12-2,24,4,LIGHT)
+        line(Vector2(720-hw+4,y+s*19),Vector2(720+hw-4,y+s*19),Color("9eabb2"),1)
+        for i in range(-hw+18,hw,36):disk(Vector2(720+i,y+s*25),1.65,LIGHT)
+    dashed(Vector2(720-hw+78,y),Vector2(720+hw-78,y),LIGHT,2.5,17)
+
+func racetrack(x,y,w,h,r):
+    var path=PackedVector2Array()
+    for j in 4:
+        var ctr=[Vector2(x+w-r,y+r),Vector2(x+w-r,y+h-r),Vector2(x+r,y+h-r),Vector2(x+r,y+r)][j]
+        for i in 13:path.append(ctr+Vector2.from_angle((j-1+i/12.0)*PI/2)*r)
+    path.append(path[0])
+    return path
+
+var roads={}
+var road_paths={}
+var hold_id=""
+var hold_i=0
+var hold_start=Vector2.ZERO
+var hold_time=0.0
+var bending=false
+var base_path=[]
+var previous_pause=true
+
+func frontage(b):
+    var k=design(b)[0]
+    var c=pivot(b)
+    if k in [4,9]:return c+Vector2(0,34)
+    if not designs.has(b.id):return b.p+Vector2(0,20)
+    var best=-INF
+    for row in roof_lines(b):
+        for j in range(1,row.size()):
+            var a=row[j-1]
+            var d=row[j]
+            if (a.x-c.x)*(d.x-c.x)>0:continue
+            var y=maxf(a.y,d.y) if is_equal_approx(a.x,d.x) else lerpf(a.y,d.y,(c.x-a.x)/(d.x-a.x))
+            best=maxf(y,best)
+    return Vector2(c.x,best+10 if best>-INF else c.y)
+
+func road_draw(key,path):
+    var pts2=roads.get(key,path)
+    road_paths[key]=pts2
+    stroke(pts2,Color("d7d4c7"),10)
+    stroke(pts2,Color("829099"),7)
+    if hold_id==key:
+        var pos=hover if bending else hold_start
+        disk(pos,10,LIGHT)
+        ring(pos,12,SKY,3,minf(1,hold_time/.37))
+    for j in 2:
+        var t1=fposmod(clock*.045+j*.5,1.0)*(pts2.size()-1)
+        var i=mini(int(t1),pts2.size()-2)
+        var u=pts2[i].lerp(pts2[i+1],t1-i)
+        disk(u,2.8,CORAL if j==0 else LIGHT)
+
+func road_network():
+    road_paths.clear()
+    for b in buildings():
+        var xf=pose(b)
+        var entrance=frontage(b)
+        var style=design(b)[0]
+        var wide=clampf(45+b.n*11,52,99)
+        var high=36
+        if style in [4,9]:
+            wide=22 if style==9 else 30
+            high=44 if style==9 else 36
+        var loop=Array(racetrack(entrance.x-wide,entrance.y+9,wide*2,high,high*.48))
+        var start=entrance+Vector2(0,9+high)
+        var dir=Vector2.DOWN.rotated(angles.get(b.id,0.0))
+        var p=xf*start
+        var end=p+dir*2000
+        var junction=Geometry2D.segment_intersects_segment(p,end,Vector2(-720,1350),Vector2(2160,1350))
+        if junction!=null:end=junction
+        else:end=Vector2(-720 if dir.x<0 else 2160,p.y)
+        for peer in buildings():
+            if peer.id==b.id:continue
+            var gap=pivot(peer)-pivot(b)
+            if gap.dot(dir)>90 and absf(gap.dot(dir.orthogonal()))<150:
+                end=pivot(b)+gap*.5
+                if b.id<peer.id:
+                    line(end,Vector2(WORLD.position.x,end.y),Color("829099"),7)
+                break
+        if b.p.y<400 and angles.get(b.id,0.0)==0:
+            start=entrance+Vector2(wide*(-1 if b.p.x<720 else 1),9+high*.5)
+            p=xf*start
+            end=Vector2(-720 if b.p.x<720 else 2160,p.y)
+        var lane=[]
+        for i in 22:lane.append(p.lerp(end,i/21.0))
+        road_draw(str(b.id)+"r",lane)
+        for i in loop.size():loop[i]=xf*loop[i]
+        road_draw(str(b.id)+"o",loop)
+        line(xf*entrance,xf*(entrance+Vector2(0,10)),GRAY,9)
+        disk(xf*(entrance+Vector2(0,9+high*.5)),9,Color("acbf98"))
+
+func road_press(p):
+    var best=11.0
+    for key in road_paths:
+        var pts2=road_paths[key]
+        for i in range(1,pts2.size()):
+            var q=Geometry2D.get_closest_point_to_segment(p,pts2[i-1],pts2[i])
+            if p.distance_to(q)<best:
+                best=p.distance_to(q)
+                hold_i=i if p.distance_to(pts2[i])<p.distance_to(pts2[i-1]) else i-1
+                hold_id=key
+    if hold_id=="":return false
+    hold_time=0
+    hold_start=p
+    base_path=road_paths[hold_id].duplicate()
+    return true
+
+func road_move(p):
+    if not bending:return
+    var pts2=base_path.duplicate()
+    var closed=hold_id.ends_with("o")
+    var n=pts2.size()-1
+    var center=clampi(hold_i,1,n-1) if not closed else hold_i
+    for i in range(n):
+        var dist=absi(i-center)
+        if closed:dist=mini(dist,n-dist)
+        if not closed and i==0:continue
+        var weight=1.0-smoothstep(0,9 if closed else 5,dist)
+        pts2[i]+=(p-hold_start)*weight
+    if closed:pts2[n]=pts2[0]
+    roads[hold_id]=pts2
+
+func end_road():
+    if bending:paused=previous_pause
+    bending=false
+    hold_id=""
+    hold_time=0
+
+func bridge_layer():
+    for k in custom:
+        if not gates.has(k):continue
+        var p=custom[k]
+        var base=roots.get(k,p+Vector2(0,46))
+        for w in wings:
+            if w.id==floori(k/100.0):base=p-w.get("offset",Vector2(42*w.side,-8))
+        bridge_art(base,p)
+
+func road():
+    var path=racetrack(537,630,366,118,49)
+    for w in [13,9]:
+        var c=Color("d2cebf") if w==13 else Color("87939b")
+        stroke(path,c,w)
+        for s in [-1,1]:
+            var q=Curve2D.new()
+            q.add_point(Vector2(720+s*126,748),Vector2.ZERO,Vector2(-s*80,0))
+            q.add_point(Vector2(720+s*13,847),Vector2(0,-67))
+            q.add_point(Vector2(720+s*13,930))
+            stroke(q.get_baked_points(),c,w)
+    for x in [621,805]:
+        for y in [675,701]:
+            box(x-32,y-9,64,18,3,Color("c8c7bd"))
+            for k in 7:
+                rect(x-29+9*k,y-7,1.2,14,LIGHT)
+                if (k+x+y)%3:box(x-27+9*k,y-5,5,11,1,[LIGHT,INK,ROAD,CORAL][(k+y)%4])
+    for x in [575,662,778,863]:
+        for y in [667,691,715]:
+            disk(Vector2(x+2,y+3),6,SHADE)
+            disk(Vector2(x,y),6,Color("a8b683"))
+    box(690,661,60,55,14,Color("d7dec0"))
+    for k in 4:disk(Vector2(705+k%2*29,677+floori(k/2.0)*23),8,Color("97aa73"))
+    for x in [615,819]:
+        poly([Vector2(x-4,626),Vector2(x+3,630),Vector2(x-4,634)],LIGHT)
+    for i in 6:
+        var u=fposmod(clock*0.05+t*0.022+i*0.168,1.0)
+        var pts2=path
+        var dist=u*(2*(366+118-196)+TAU*49)
+        for n in range(1,pts2.size()):
+            var seg=pts2[n-1].distance_to(pts2[n])
+            if dist<=seg:
+                view_pose(pts2[n-1].lerp(pts2[n],dist/seg),(pts2[n]-pts2[n-1]).angle())
+                box(-7,-3.6,14,7.2,2,[LIGHT,CORAL,INK,HONEY,LIGHT,SKY][i])
+                rect(-3,-3,6,6,Color("8098a3"))
+                view_pose(Vector2.ZERO)
+                break
+            dist-=seg
+
+func hall():
+    var w=terminal*144.0
+    var x=720-w/2
+    var modern=facade>0
+    var base=Color("eef2f3") if modern else Color("c96148")
+    var ridge=Color("a4b3bf") if modern else WALL
+    var trim=Color("b9c8d2") if modern else Color("82888b")
+    if pier:
+        box(192,546,1056,14,4,trim)
+        for k in [-1,1]:box(720+449*k-78,535,156,33,5,base)
+    for i in slot_list():
+        if custom.has(i):continue
+        var p=Vector2(720,570)+(slot_pos(i)-Vector2(720+shift,570)).rotated(-angles.get(0,0.0))
+        var x0=p.x
+        if mode==3 and terminal==1:
+            if gates.has(i):bridge_art(Vector2(x0,556),p)
+            elif tool=="bridge":plus_icon(p,10)
+            continue
+        var g=gates.get(i,-1)
+        var bw=3.0+g*.4
+        var s=1 if i%2 else -1
+        var lead=Vector2(x0+s*21,539)
+        line(Vector2(x0,466),Vector2(x0,520),HONEY,1.6)
+        for side in [-1,1]:
+            var o=Vector2(x0+side*30,528)
+            line(o,o+Vector2(0,-46),LIGHT,1.6)
+            line(o,o+Vector2(-side*11,0),LIGHT,1.6)
+        if g>=0:
+            var arm=[Vector2(lead.x,559),lead,Vector2(x0+s*8,517)]
+            stroke(arm,INK,bw+1.6)
+            stroke(arm,LIGHT,bw)
+            disk(lead,bw*0.85,INK)
+            disk(lead,bw*0.53,trim)
+            disk(arm[-1],bw*0.75,HONEY)
+        elif screen=="play" and tool not in ["pier","layout","geometry"]:
+            ring(p,16,CORAL,2.5)
+            line(p+Vector2(-7,0),p+Vector2(7,0),CORAL,3)
+            line(p+Vector2(0,-7),p+Vector2(0,7),CORAL,3)
+    box(x+3,556,w,45,4,SHADE)
+    box(x,547,w,45,4,INK)
+    box(x+2,549,w-4,38,3,base)
+    for k in range(0,int(w)-8,9):
+        line(Vector2(x+5+k,550),Vector2(x+5+k,586),Color(0.32,0.2,0.2,0.12),1.0)
+    for k in range(0,terminal*2):
+        var xx=x+72*k
+        rect(xx+5,553,62,9,Color("fffaf1") if modern else Color("df8161"))
+        rect(xx+5,573,62,11,ridge)
+        rect(xx+4,567,64,2,Color("e2e2dc"))
+        rect(xx+8,588,56,3,Color("8ebacc"))
+        box(xx+18,553,17,6,1,trim)
+    rect(700,584,40,6,Color("a5bdca"))
+
+var hubs={}
+var hub_kind=0
+
+func hub_point(b):
+    return pose(b)*(frontage(b)+Vector2(57,20))
+func hub_art(p,k,ghost=false):
+    var edge=SKY if ghost else INK
+    var fill=LIGHT if not ghost else Color("e5f5ff")
+    if k==0:
+        box(p.x-16,p.y-11,32,22,4,edge)
+        box(p.x-14,p.y-9,28,18,3,fill)
+    elif k==1:
+        disk(p,15,edge)
+        disk(p,13,fill)
+    else:
+        for d in [Vector2(-16,-8),Vector2(-8,-16)]:
+            box(p.x+d.x,p.y+d.y,-2*d.x,-2*d.y,3,edge)
+            box(p.x+d.x+2,p.y+d.y+2,-2*d.x-4,-2*d.y-4,2,fill)
+    icon("transit",p,edge,.54)
+func hub_press(p):
+    for b in buildings():
+        if p.distance_to(hub_point(b))<32 or hull(b).has_point(p):
+            if not hubs.has(b.id) or mode!=1:hubs[b.id]=hub_kind
+            cue("ramp")
+            return
+    cue("warn")
+func hub_draw():
+    for b in buildings():
+        if hubs.has(b.id):
+            var door=pose(b)*frontage(b)
+            line(door,hub_point(b),LIGHT,8)
+            line(door,hub_point(b),GRAY,4)
+            hub_art(hub_point(b),hubs[b.id])
+        elif tool=="hub":
+            hub_art(hub_point(b),hub_kind,true)
+            ring(hub_point(b),23,SKY,2)
+func station_allowed(p):
+    for b in buildings():
+        if hull(b).grow(12).has_point(p) and not hubs.has(b.id):return false
+    return true
+
+func apron_surface():
+    var slab=Color("d3d6d0")
+    var edge=Color("bec6c2")
+    for b in buildings():
+        var pts2=PackedVector2Array()
+        var xf=pose(b)
+        var center=pivot(b)
+        var radial_shape=design(b)[0] in [4,9]
+        if radial_shape:
+            var limit=arm_length(b)+72
+            var low=59 if design(b)[0]==4 else 46
+            for a in range(-180-low,low+1,4):
+                pts2.append(xf*(center+Vector2.from_angle(deg_to_rad(a))*limit))
+            pts2.append(xf*(center+Vector2(53,27)))
+            pts2.append(xf*(center+Vector2(-53,27)))
+        else:
+            var hw=72*b.n*span(b)+13
+            var top=147 if design(b)[0]>0 else 103
+            pts2=xf*racetrack(b.p.x-hw,b.p.y-top,hw*2,top+2,12)
+        var mouth=xf*(center+Vector2(0,-(arm_length(b)+60 if radial_shape else 96)))
+        var dock=closest_lane(mouth)
+        if dock!=null:
+            line(mouth,dock,edge,34)
+            line(mouth,dock,slab,30)
+        if pts2.size()>3:
+            draw_colored_polygon(pts2,slab)
+            stroke(pts2,edge,1.4)
+    for w in wings:
+        for j in w.n:
+            var k=w.id*100+j
+            if w.owner==-1 or w.has("link_from"):
+                var dock=access_pt(k)
+                if dock!=null:line(dock,mouths[k],GRAY,13)
+            line(wing_node(w,j),wing_node(w,j+1),slab,66)
+            line(wing_node(w,j+1),slot_pos(k),slab,60)
+            disk(slot_pos(k),30,slab)
+    for k in slot_list():
+        if not gates.has(k) and tool!="bridge":continue
+        var q=slot_pos(k)
+        var v=(roots.get(k,q+Vector2.DOWN*46)-q).normalized()
+        var n=v.orthogonal()
+        for side in [-1,1]:line(q+n*side*13-v*14,q+n*side*13+v*10,LIGHT,1.3)
+        line(q-v*16,q+v*6,HONEY,1.5)
+
+func apron_draw():
+    var start=1002 if flanked else 1120
+    if pier:start=1320
+    for pos in pads:box(pos.x-25,pos.y-27,50,54,6,Color('c9ceca'))
+    var original_count=stand_count-pads.size()
+    if compact_field():
+        for i in original_count:
+            var pt1=stand_pos(i)
+            box(pt1.x-26,pt1.y-28,52,56,6,Color("c9ceca"))
+    elif original_count>0:box(start,463,104 if pier else 164,62+(int((original_count-1)/2) if pier else int((original_count-1)/3))*63,9,Color("c9ceca"))
+    var junction=feeder()
+    for i in range(-1 if hangar else 0,stand_count):
+        var route_pts=spur(i,junction)
+        if route_pts.is_empty():continue
+        stroke(route_pts,GRAY,15)
+        stroke(route_pts,Color("ffe19a"),1.8)
+    for i in stand_count:
+        var q=stand_pos(i)
+        stroke([q+Vector2(-22,-20),q+Vector2(-22,22),q+Vector2(22,22),q+Vector2(22,-20)],LIGHT,2)
+        if i<parked:aircraft(q,PI/2,0.81,LIGHT)
+        else:line(q+Vector2(0,-18),q+Vector2(0,7),HONEY,2)
+    if hangar:
+        view_pose(depot-Vector2(1203,664))
+        box(1155,642,106,55,5,SHADE)
+        box(1150,636,106,55,4,GRAY)
+        for i in 8:rect(1155+i*12,639,8,47,LIGHT)
+        rect(1158,636,90,8,INK)
+        if junction==null:icon("taxi",Vector2(1204,609),CORAL)
+        for n in stored:disk(Vector2(1175+21*n,665),5,HONEY)
+        view_pose(Vector2.ZERO)
+
+func period(i):return PERIOD[i]*[1.5,1.0,.65][freq[i]]
+func capacity(i):return LOAD[i]*(levels[i]+1 if i in [1,2] else 1)
+func pt(a):return Vector2(a[0],a[1])
+func locate(p):
+    if plan in [0,3]:return p.snapped(Vector2(12,12))
+    var best=34
+    var res_pos=Vector2.ZERO
+    for item in coasts[str(site)]:
+        var d=p.distance_to(pt(item))
+        if d<best:
+            best=d
+            res_pos=pt(item)
+    return res_pos
+
+func valid_site(p):
+    if p==Vector2.ZERO:return false
+    if plan in [1,2]:
+        if transit[3-plan] and sitepos[3-plan].distance_to(p)<62:return false
+        return locate(p)==p
+    if p.y<648 or p.y>780 or p.x<140 or p.x>1300 or absf(p.x-720-shift)<260:return false
+    if p.x>1080 and p.y<732:return false
+    if transit[3-plan] and sitepos[3-plan].distance_to(p)<105:return false
+    for dx in [-55,0,55]:
+        if not ground(p+Vector2(dx,0)):return false
+    return true
+
+func routes(i):
+    var ys=[648,768] if i==0 else [685,792]
+    return [Vector2(0,ys[0]),Vector2(0,ys[1]),Vector2(1440,ys[0]),Vector2(1440,ys[1])]
+
+func train(i,p,h):
+    var tint=SKY if i==0 else Color("ac5074")
+    var side=-1 if p.x<720 else 1
+    var road_end=Vector2(720+shift+side*183,clampf(p.y,676,700))
+    stroke([p,Vector2(road_end.x+side*45,p.y),road_end],GRAY,9)
+    var edge=0 if side<0 else 1440
+    var y=0
+    var best=INF
+    for node in routes(i):
+        if sign(node.x-p.x)!=side:continue
+        var cost=node.distance_to(p)
+        if cost<best:
+            best=cost
+            y=node.y
+    var path=[p,p+Vector2(side*63,0),Vector2(edge-side*46,y),Vector2(edge,y)]
+    if h:
+        for n in 6:
+            var q=path[1].lerp(path[2],n/6.0)
+            line(q,q+Vector2(6,17),GRAY,6)
+        box(p.x-55,p.y-9,121,45,6,SHADE)
+    stroke(path,INK,10)
+    stroke(path,LIGHT,5)
+    stroke(path,tint,2)
+    var u=sin(PI*fposmod(clock,period(i))/period(i))
+    var car=path[1].lerp(path[2],u)
+    box(car.x-14,car.y-6,28,12,4,tint)
+    box(p.x-57,p.y-23,114,46,8,LIGHT)
+    icon(SERVICES[i],p-Vector2(25,0),tint)
+    icon("high" if h else "ground",p+Vector2(23,0),INK,.8)
+    for j in mini(10,ceili(10.0*waiting[i]/capacity(i))):disk(p+Vector2(j*9-40,29),3,tint)
+
+var rail_nodes=[]
+var tracks=[]
+var station_seq=1
+var rail_src=-1
+var rail_selected=-1
+var rail_remove=false
+var regional=false
+var rail_backup=[]
+var transferred=0
+
+func rail_color(i,local=false):
+    return Color("9d5594") if i==3 else (Color("398c7e") if local else SKY)
+
+func border_port(j):
+    return Vector2(39 if j<4 else 1401,[158,365,569,756][j%4])
+
+func port_hit(p):
+    for j in 8:
+        if p.distance_to(border_port(j))<=30:return j
+    return -1
+
+func by_id(id):
+    for s in rail_nodes:
+        if s.id==id:return s
+    return {}
+
+func node_at(p,height):
+    for s in rail_nodes:
+        if s.i==plan and s.h==height and s.p.distance_to(p)<33:return s
+    return {}
+
+func port_taken(j):
+    for line1 in tracks:
+        if line1.i==plan and j in [line1.src,line1.to]:return true
+    return false
+
+func end_of(line1):
+    if line1.to>=0:return border_port(line1.to)
+    return by_id(line1.station).p
+
+func rail_allowed(a,b,h):
+    if h==2:return true
+    for r in 2:
+        if not strip_on(r):continue
+        var ab=axis(r)
+        if Geometry2D.segment_intersects_segment(a,b,ab[0],ab[1])!=null:return false
+        for p in [a,b]:
+            if p.distance_to(Geometry2D.get_closest_point_to_segment(p,ab[0],ab[1]))<30:return false
+        for p in ab:
+            if p.distance_to(Geometry2D.get_closest_point_to_segment(p,a,b))<27:return false
+    for hall1 in buildings():
+        var xf=pose(hall1).affine_inverse()
+        var x=xf*a
+        var y=xf*b
+        var box1=footprint(hall1).grow(12)
+        if box1.has_point(x) or box1.has_point(y):return false
+        var corners=[box1.position,Vector2(box1.end.x,box1.position.y),box1.end,Vector2(box1.position.x,box1.end.y)]
+        for j in 4:
+            if Geometry2D.segment_intersects_segment(x,y,corners[j],corners[(j+1)%4])!=null:return false
+    for w in wings:
+        for k in w.n:
+            if Geometry2D.segment_intersects_segment(a,b,wing_node(w,k),wing_node(w,k+1))!=null:return false
+    return true
+
+func is_live(id):
+    for e in tracks:
+        if e.station==id:return true
+    return false
+
+func exchanges():
+    var out=[]
+    for up in rail_nodes:
+        if up.i!=3 or up.h!=1 or not is_live(up.id):continue
+        for low in rail_nodes:
+            if low.i==3 and low.h==2 and low.p.distance_to(up.p)<32 and is_live(low.id):
+                out.append(up.p)
+                break
+    return out
+
+func rail_sync():
+    for i in [0,3]:
+        transit[i]=false
+        sitepos[i]=Vector2.ZERO
+        for s in rail_nodes:
+            if s.i==i and is_live(s.id):
+                transit[i]=true
+                sitepos[i]=s.p
+                break
+
+func rail_open():
+    rail_src=-1
+    rail_selected=-1
+    rail_remove=false
+    regional=false
+    rail_backup=[rail_nodes.duplicate(true),tracks.duplicate(true),station_seq]
+
+func rail_close(commit):
+    if not commit and not rail_backup.is_empty():
+        rail_nodes=rail_backup[0]
+        tracks=rail_backup[1]
+        station_seq=rail_backup[2]
+    if commit:
+        freq[plan]=rate
+        levels[plan]=tier
+    rail_backup=[]
+    rail_src=-1
+    rail_sync()
+    plan=-1
+
+func rail_press(p):
+    var j=port_hit(p)
+    if j>=0:
+        if port_taken(j):
+            if rail_remove and mode!=1:
+                for e in tracks.duplicate():
+                    if e.i==plan and j in [e.src,e.to]:tracks.erase(e)
+            else:cue("warn")
+        else:rail_src=j
+        return
+    var found=node_at(p,tier)
+    if rail_remove:
+        if mode==1:return
+        if not found.is_empty():
+            for e in tracks.duplicate():
+                if e.station==found.id:tracks.erase(e)
+            rail_nodes.erase(found)
+            rail_selected=-1
+        else:
+            for e in tracks:
+                if e.i==plan and e.h==tier and p.distance_to(Geometry2D.get_closest_point_to_segment(p,border_port(e.src),end_of(e)))<12:
+                    tracks.erase(e)
+                    break
+        return
+    if not found.is_empty():
+        rail_selected=found.id
+        rate=found.rate
+        return
+    var q=p.snapped(Vector2(6,6))
+    for s in rail_nodes:
+        if s.i==plan and s.h!=tier and s.p.distance_to(p)<32:q=s.p
+    if not station_allowed(q) or not WORLD.grow(-26).has_point(q) or not rail_allowed(q,q+Vector2(.1,.1),tier):
+        cue("warn")
+        return
+    rail_nodes.append({"i":plan,"id":station_seq,"p":q,"h":tier,"rate":rate,"local":regional and plan==0})
+    rail_selected=station_seq
+    station_seq+=1
+    cue("ramp")
+
+func rail_release(p):
+    var j=rail_src
+    rail_src=-1
+    if j<0 or plan not in [0,3]:return
+    var dest=port_hit(p)
+    var s=node_at(p,tier)
+    var target=p
+    var id=-1
+    if dest>=0 or s.is_empty() or not station_allowed(s.p):
+        cue("warn")
+        return
+    target=s.p
+    id=s.id
+    if not rail_allowed(border_port(j),target,tier):
+        cue("warn")
+        return
+    tracks.append({"i":plan,"h":tier,"src":j,"to":dest,"station":id,"local":s.get("local",regional and plan==0)})
+    cue("link")
+
+func rail_flow(dt):
+    for e in tracks:
+        if e.station<0:continue
+        var s=by_id(e.station)
+        var gap=PERIOD[e.i]*[1.5,1.0,.65][s.rate]
+        if floori(clock/gap)==floori((clock-dt)/gap):continue
+        var n=mini(waiting[e.i],100 if e.local else LOAD[e.i])
+        waiting[e.i]-=n
+        carried[e.i]+=n
+        if n>0 and e.i==3 and s.p in exchanges():transferred+=floori(n*.25)
+        if n>0:cue("ping",.91)
+
+func rail_layer():
+    var editing_rail=plan in [0,3]
+    if editing_rail:rect(0,0,1440,900,Color(.96,.95,.92,.56))
+    for e in tracks:
+        if editing_rail and e.i!=plan:continue
+        var a=border_port(e.src)
+        var b=end_of(e)
+        var col=rail_color(e.i,e.local)
+        if editing_rail and tier!=e.h:col.a=.29
+        if e.h==2:
+            dashed(a,b,col,2,6)
+        else:
+            if e.h==1:
+                line(a+Vector2(2,6),b+Vector2(2,6),SHADE,9)
+                for k in range(25,int(a.distance_to(b)),52):
+                    var p=a.move_toward(b,k)
+                    line(p,p+Vector2(0,11),GRAY,4)
+            line(a,b,LIGHT,8)
+            line(a,b,col,4)
+        var time=t if editing_rail else clock
+        var u=fposmod(time/12+e.src*.11,1)
+        if e.to<0:u=absf(1-2*u)
+        var car=a.lerp(b,u)
+        line(car,car.move_toward(b,15),col,8)
+        disk(car,3,LIGHT)
+    for order in [false,true]:
+        for s in rail_nodes:
+            if editing_rail and s.i!=plan:continue
+            if (s.h==tier if editing_rail else s.h!=2)!=order:continue
+            var q=s.p
+            var col=rail_color(s.i,s.local)
+            if editing_rail and not order:col.a=.52
+            disk(q,21,LIGHT)
+            ring(q,20,col,3 if s.h!=2 else 1.5)
+            icon("metro" if s.i==3 else ("regional" if s.local else "rail"),q,col,.74)
+            if editing_rail and rail_selected==s.id:ring(q,28,CORAL,2)
+            if not is_live(s.id):disk(q+Vector2(15,-15),5,HONEY)
+    for q in exchanges():
+        if editing_rail and plan!=3:continue
+        var x=q.x+28
+        var y=q.y
+        box(x-10,y-19,20,38,4,INK)
+        rect(x-7,y-16,14,32,LIGHT)
+        box(x-6,y-6+sin(t*2.8)*10,12,12,2,HONEY)
+    if not editing_rail:return
+    for j in 8:
+        var p=border_port(j)
+        disk(p,18,LIGHT)
+        ring(p,16,rail_color(plan),3)
+        disk(p,7,GRAY if port_taken(j) else CORAL)
+    if rail_src>=0:
+        var a=border_port(rail_src)
+        var s=node_at(hover,tier)
+        var b=s.get("p",hover)
+        dashed(a,b,rail_color(plan) if not s.is_empty() and rail_allowed(a,b,tier) and station_allowed(b) else CORAL,5,9)
+    button(Vector2(61,60),"back",29,false,"cancel")
+    button(Vector2(326,60),"regional" if regional else SERVICES[plan],27,regional,"railtype")
+    for i in 3:
+        button(Vector2(437+i*73,60),["ground","high","underground"][i],27,tier==i,"tier"+str(i))
+    icon("fast",Vector2(748,60),INK)
+    for i in 3:button(Vector2(824+i*68,60),["one","two","three"][i],26,rate==i,"rate"+str(i))
+    if mode!=1:button(Vector2(1224,60),"erase",28,rail_remove,"railremove")
+    button(Vector2(1360,60),"confirm",34,true)
+
+func stations():
+    if plan in [0,3]:return
+    rail_layer()
+    for i in [1,2]:
+        if transit[i]:
+            var p=Vector2(1120+i*76,822)
+            button(p,SERVICES[i],26)
+            ring(p,30,SKY,3,fposmod(clock,period(i))/period(i))
+
+func dock(i,p,h):
+    for item in coasts[str(site)]:
+        if pt(item)!=p:continue
+        var roadpath=[]
+        for v in item[4]:roadpath.append(pt(v))
+        roadpath.append(Vector2(720,515))
+        stroke(roadpath,LIGHT,10)
+        stroke(roadpath,GRAY,6)
+        var d=Vector2(item[2],item[3])
+        for k in h+1:
+            var start=p+d.orthogonal()*(k-h*.5)*14
+            line(start,start+d*46,INK,9)
+            line(start,start+d*44,LIGHT,5)
+        disk(p,19,LIGHT)
+        icon(SERVICES[i],p,INK,.8)
+        var boat=p+d*(55+18*sin(t))
+        disk(boat,12,SKY)
+        icon(SERVICES[i],boat,LIGHT,.52)
+        return
+
+func marine():
+    draw_texture(bay,Vector2.ZERO)
+    ring(POS,410,Color(.2,.3,.4,.28),2)
+    box(525,365,390,126,12,Color(.2,.25,.3,.11))
+    if flanked:
+        for r in 2:
+            if primary if r==0 else second:box(562+r*302,365,13,168,3,INK)
+    for y in (([385] if second else [])+([420] if primary else [])):
+        if flanked:continue
+        box(570,y,300,14,2,INK)
+        dashed(Vector2(583,y+7),Vector2(850,y+7),LIGHT,2,8)
+    if terminal>0:box(678,474,84,17,3,CORAL)
+    box(679,502,82,22,10,GRAY)
+    for item in coasts[str(site)]:
+        if valid_site(pt(item)):
+            disk(pt(item),11,LIGHT)
+            disk(pt(item),5,SKY)
+    for i in [1,2]:
+        if transit[i] and i!=plan:dock(i,sitepos[i],levels[i])
+
+func planner():
+    if plan in [0,3]:
+        rail_layer()
+        return
+    var sea=plan in [1,2]
+    if not sea:
+        for node in routes(plan):
+            var join=node+Vector2(46 if node.x==0 else -46,0)
+            line(node,join,INK,9)
+            dashed(node,join,LIGHT,2,4)
+            disk(join,6,SKY)
+        for x in range(156,1301,36):
+            for y in range(648,781,36):
+                if valid_site(Vector2(x,y)):disk(Vector2(x,y),3,SKY)
+    var q=pick if pick!=Vector2.ZERO else locate(hover)
+    if valid_site(q):
+        if sea:dock(plan,q,tier)
+        else:train(plan,q,tier)
+        ring(q,61,CORAL,3)
+    button(Vector2(61,60),"back",29,false,"cancel")
+    icon(SERVICES[plan],Vector2(416,60),INK)
+    for i in (3 if sea else 2):
+        button(Vector2(493+i*68,60),["one","two","three"][i] if sea else ["ground","high"][i],26,tier==i,"tier"+str(i))
+    icon("fast",Vector2(758,60),INK)
+    for i in 3:button(Vector2(824+i*68,60),["one","two","three"][i],26,rate==i,"rate"+str(i))
+    if transit[plan] and mode!=1:button(Vector2(1240,60),"erase",27,false,"remove")
+    button(Vector2(1360,60),"confirm",34,valid_site(pick),"confirm",not valid_site(pick))
+
+func field():
+    painting=true
+    view_pose(Vector2.ZERO)
+    draw_texture(fieldtex,WORLD.position)
+    apron_surface()
+    road_network()
+    if not custom_air() and mode!=3 and not flanked and primary and screen=="play" and (tool=="taxi" or tool=="runway"):
+        for sx in [1,-1]:
+            dashed(Vector2(720+sx*(368+84*runway),320),Vector2(720+sx*550,320),Color(0.15,0.25,0.34,0.45),2,9)
+    if tool=="taxi" and screen=="play":
+        var start=snap(world_pos(Vector2.ZERO))
+        var stop=snap(world_pos(MID*2))
+        var stride=48 if zoom_level<.8 else 24
+        for x in range(int(start.x),int(stop.x)+1,stride):
+            for y in range(int(start.y),int(stop.y)+1,stride):disk(Vector2(x,y),1.35,Color(0.27,0.4,0.48,0.24))
+    if second and not flanked and not custom_air() and tool!="strip":
+        for port in ports():
+            var x=port.x
+            line(Vector2(x,200),Vector2(x,320),GRAY,15)
+            dashed(Vector2(x,200),Vector2(x,320),LIGHT,1.4,6)
+        runway_draw(200)
+    for e in segments:
+        line(e[0],e[1],GRAY,16)
+        disk(e[0],8,GRAY)
+        disk(e[1],8,GRAY)
+    for e in segments:
+        line(e[0],e[1],Color("ffe19a"),1.8)
+    if not custom_air() and not flanked and segments.is_empty() and primary and terminal>0:
+        for e in standard_taxi():
+            dashed(Vector2(e[0],e[1]),Vector2(e[2],e[3]),Color("97a2a4"),6,9)
+    if draw_path.size()>=2:stroke(draw_path,CORAL,6)
+    if custom_air():draw_axes()
+    elif mode==3 and tool=="strip":draw_axes()
+    elif flanked:draw_flanks()
+    elif primary:runway_draw(320)
+    apron_draw()
+    sat_links()
+    bridge_layer()
+    view_pose(Vector2(shift,0))
+    if terminal>0 and not designs.has(0):
+        view_matrix(pose(buildings()[0])*Transform2D(0,Vector2(shift,0)))
+        hall()
+    view_pose(Vector2.ZERO)
+    draw_buildings()
+    hub_draw()
+    if screen=='play':stations()
+    if screen=="home":
+        aircraft(slot_pos(0),PI/2,0.78,LIGHT)
+        aircraft(stand_pos(0),PI/2,0.75,LIGHT)
+        aircraft(Vector2(1056-fposmod(t*30+115,672),416),PI,0.80,LIGHT)
+        var x=fposmod(t*123+480,1900)-190
+        aircraft(Vector2(x,320),0,1.0,LIGHT)
+    for a in planes:
+        var q=a.p
+        var scale=0.74+a.size*0.13
+        if mode==3 and terminal==1 and a.g in [0,1,90,91,92]:scale*=.56+.44*clampf((q.distance_to(slot_pos(a.g))-14)/90,0,1)
+        if radial.has(a.g):scale*=.56+.44*clampf((q.distance_to(slot_pos(a.g))-14)/90,0,1)
+        if a.phase=="fly":scale+=clampf((q.x-800)/1250,0,0.52)
+        aircraft(q,a.dir,scale,LIGHT)
+        if a.phase=="shuttle":
+            var destination=nearest_hall(q)
+            var ratio=clampf(1-a.remain/a.get("travel",20.0),0,1)
+            if not destination.is_empty() and a.get("travel",20.0)>8:
+                icon("shuttle",q.lerp(pivot(destination),ratio),HONEY,.65)
+            ring(q,26,LIGHT,2.5)
+            ring(q,26,HONEY,3.5,maxf(.005,ratio))
+        if a.phase in ["unload","load","wait"]:
+            var tt=TIMES[a.size] if a.phase=="unload" else (10 if a.phase=="wait" else [5,7,9,12,15][a.size])
+            ring(q,26+3*a.size,LIGHT,2.5)
+            ring(q,26+3*a.size,SKY if a.phase=="unload" else HONEY,3.5,maxf(0.005,1.0-a.remain/tt))
+            if a.phase!="wait":
+                var side=1 if a.g%2 else -1
+                for k in 3:
+                    var frac=fposmod(clock*0.48+k/3.0,1)
+                    if a.phase=="load":frac=1-frac
+                    disk(q+Vector2(minf(21,8+frac*24)*side,13+frac*33),2.5,CORAL)
+        if a.block>2:ring(q,28,CORAL,3)
+    if screen=="home":
+        button(Vector2(720,807),"new",48,true)
+        button(Vector2(614,807),"lesson",30)
+        button(Vector2(826,807),"settings",30)
+        if saved:button(Vector2(525,807),"resume",30)
+    painting=false
+    view_pose(Vector2.ZERO)
+    if plan<0 and screen=="play":hud()
+
+func hud():
+    if tool=="geometry":
+        painting=true
+        view_pose(Vector2.ZERO)
+        edit_ui()
+        return
+    if lose:
+        rect(0,0,1440,900,Color(0.1,0.15,0.2,0.32))
+        button(Vector2(657,451),"home",33)
+        button(Vector2(752,451),"reset",43,true)
+        return
+    if international():icon("star",Vector2(180,59),HONEY,1.3)
+    button(Vector2(61,60),"home",26)
+    button(Vector2(125,60),"settings",26)
+    var state="ready" if paused else "pause"
+    button(Vector2(1375,60),state,32,paused)
+    button(Vector2(1296,60),"fast",26,speed>0)
+    for i in speed+1:disk(Vector2(1296+(i-speed*0.5)*8,95),2.6,INK)
+    ring(Vector2(1375,60),38,LIGHT,3)
+    ring(Vector2(1375,60),38,SKY,4,maxf(0.002,day/720))
+    button(Vector2(324,BOTTOM),"transit",28,tool=="transit","",mode!=3 and history<500)
+    if tool=="hub" and mode==3:
+        for j in 3:
+            var q=Vector2(640+80*j,130)
+            disk(q,29,SKY if j==hub_kind else LIGHT)
+            hub_art(q,j)
+            hits.append([q,31,"hut"+str(j)])
+    if tool=="transit":
+        button(Vector2(72,363),"hub",28,false,"",mode!=3 and history<500)
+        for i in 4:
+            if i in [1,2] and not coastal():continue
+            button(Vector2(72,435+i*72),SERVICES[i],28,transit[i],"",not service_ok(i))
+    var tools=["taxi","bridge","grow","apron","pier","runway","hangar","renew","erase"]
+    for i in tools.size():
+        var key=tools[i]
+        var q=Vector2(720+(i-4)*78,BOTTOM)
+        var locked=(key=="pier" and (piers==0 and wings.is_empty())) or (key=="runway" and permits==0) or (key=="hangar" and history<300) or (key=="renew" and renew<=0) or (key=="erase" and mode==1)
+        var action="layout" if key=="grow" else key
+        if mode==3 and key=="runway":action="strip"
+        if mode==3 and key=="apron":action="pad"
+        if mode==3 and key=="hangar":action="depot"
+        if key=="renew":action="geometry"
+        button(q,key,28,tool==action,action,locked and mode!=3)
+        if mode==3:continue
+        if key=="taxi" or key=="bridge":
+            var n=stock if key=="taxi" else bridges
+            var count=50 if key=="taxi" else 10
+            for j in mini(count,n):
+                var ang=TAU*j/count-PI*0.5
+                disk(q+Vector2.from_angle(ang)*34,1.35 if count==50 else 2.8,INK)
+        if (key=="renew" and renew>0) or (key=="runway" and permits>0) or (key=="pier" and piers>0):
+            disk(q+Vector2(20,-20),6,HONEY)
+    if mode==3 and tool=="layout" and chosen<0:
+        for b in buildings():
+            if design(b)[0]==9:
+                for i in 5:
+                    disk(camera()*arm_pos(b,i),11,HONEY)
+                    disk(camera()*arm_pos(b,i),5,LIGHT)
+    if tool=="layout":
+        picker()
+        if mode==3:button(Vector2(1210,151),"mirror",31,mirror_pick,"mirror")
+        button(Vector2(225,151),"reset",30,false,"geometry",mode!=3 and renew==0)
+    if tool=="pier":
+        sat_controls()
+        for i in 3:
+            var pos=Vector2(640+i*80,145)
+            disk(pos,29,SKY if spacing==i else LIGHT)
+            for j in i+2:disk(pos+Vector2((j-(i+1)*.5)*11,0),3,LIGHT if i==spacing else INK)
+            hits.append([pos,30,"space"+str(i)])
+    if tool in ["pad","depot"]:
+        var q=hover.snapped(Vector2(6,6))
+        var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
+        draw_rect(camera()*Rect2(q-size/2,size),SKY if support_ok(q) else CORAL,false,3)
+    if tool=="runway":
+        if not second and not flanked:
+            box(360,178,720,44,5,Color(0.15,0.22,0.29,0.16))
+            dashed(Vector2(390,200),Vector2(1050,200),INK,2.5,15)
+        button(Vector2(758,752),"extend",29,false,"",runway>=2)
+        button(Vector2(836,752),"parallel",29,false,"",second)
+    if mode==3 and buildings().is_empty():ring(Vector2(564,BOTTOM),32,CORAL,3)
+    if mode==3 and not primary:ring(Vector2(798,BOTTOM),32,CORAL,3)
+    if mode==3:
+        icon('creative',Vector2(720,57),INK)
+    else:
+        var goal=10 if daily<10 else 5
+        var prog=daily if daily<10 else daily%5
+        box(604,31,232,51,25,LIGHT)
+        icon("plane",Vector2(633,57),INK,0.91)
+        for i in goal:
+            disk(Vector2(659+float(i)*119/(goal-1),57),4.5,SKY if i<prog else SAND)
+        icon("bridge",Vector2(810,57),INK,0.7)
+        var j=form_count()
+        var start=0 if j==0 else MILES[j-1]
+        var end=MILES[mini(j,8)]
+        ring(Vector2(633,57),18,CORAL,2.7,clampf(float(history-start)/maxi(end-start,1),0.006,1))
+    if pending>0:
+        for k in mini(8,pending):icon("plane",Vector2(44+k*25,324),CORAL,0.59)
+    if flash_timer>0:
+        disk(Vector2(720,125),24,LIGHT)
+        icon(flash,Vector2(720,125),CORAL,0.9)
+    if lesson>0:
+        var point=[Vector2.ZERO,Vector2(384,416),Vector2(684,504),Vector2(1375,60)][lesson]
+        var f=fposmod(t*0.65,1.0)
+        if lesson==1:point.x+=f*672
+        ring(point,20+12*f,CORAL,3.4)
+        icon("lesson",point+Vector2(6,14),INK,1.35)
+
+func atlas():
+    draw_texture(maptex,Vector2.ZERO)
+    var c=pts.centers[city]
+    var core=Vector2(c[0],c[1])
+    disk(core,46,Color(0.82,0.35,0.23,0.12))
+    ring(core,37,CORAL,2.0)
+    disk(core,24,CORAL)
+    icon("center",core,LIGHT,0.95)
+    for index in range(city*5,city*5+5):
+        var item=pts.points[index]
+        var q=Vector2(item.pos[0],item.pos[1])
+        var real=item.airport
+        hits.append([q,36.0,"site"+str(index)])
+        if index==site:
+            ring(q,39+sin(t*3)*3,INK,3)
+            disk(q,34,LIGHT)
+        disk(q+Vector2(0,2),28,SHADE)
+        disk(q,28,INK if real else LIGHT)
+        if real:
+            icon("plane",q,LIGHT,1.12)
+            disk(q+Vector2(20,-20),12,HONEY)
+            icon("star",q+Vector2(20,-20),LIGHT,0.57)
+        else:
+            ring(q,11,INK,3)
+            disk(q,4,CORAL if site==index else INK)
+    button(Vector2(58,58),"home",27)
+    box(513,26,414,62,31,LIGHT)
+    for i in 3:
+        var q=Vector2(572+104*i,57)
+        if city==i:box(q.x-46,33,92,48,24,INK)
+        draw_string(locale_font,q+Vector2(-45,9),[["上海","深圳","东京"],["Shanghai","Shenzhen","Tokyo"]][lang][i],HORIZONTAL_ALIGNMENT_CENTER,90,18 if lang else 23,LIGHT if city==i else INK)
+        hits.append([q,47.0,"city"+str(i)])
+    button(Vector2(881,57),"random",23)
+    button(Vector2(1257,819),"dice",29)
+    button(Vector2(1350,817),"begin",42,true,"modes")
+
+func fullscreen():
+    return DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
+
+func window(full):
+    if OS.has_feature("web"):return
+    DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+    if not full:
+        var bounds=DisplayServer.screen_get_usable_rect()
+        var dims=SIZES[res].min(bounds.size-Vector2i(24,70))
+        DisplayServer.window_set_size(dims)
+        DisplayServer.window_set_position(bounds.position+(bounds.size-dims)/2)
+
+func options():
+    if check:return
+    cfg.set_value("ui","lang",lang)
+    cfg.set_value("ui","sound",sound)
+    cfg.set_value("ui","size",res)
+    cfg.set_value("ui","full",fullscreen())
+    cfg.save("user://options.cfg")
+
+func label(p,txt,size,col=INK):
+    draw_string(locale_font,p+Vector2(-350,size*.35),txt,HORIZONTAL_ALIGNMENT_CENTER,700,size,col)
+
+func choice(y,txt,key,primary=false):
+    var r=Rect2(540,y-34,360,68)
+    areas.append([r,key])
+    var hot=r.has_point(hover)
+    if primary or hot:box(540,y-34,360,68,34,CORAL if primary else LIGHT)
+    label(Vector2(720,y),txt,29,LIGHT if primary else INK)
+
+func menu():
+    var pos=Vector2(720,196+4*sin(t))
+    for s in [-1,1]:
+        var path=Curve2D.new()
+        path.add_point(Vector2(-25,366+s*15),Vector2.ZERO,Vector2(350,0))
+        path.add_point(Vector2(680,196+s*15),Vector2(-300,0))
+        stroke(path.get_baked_points(),Color("c8dfda"),7)
+    disk(pos,104,Color("dceae4"))
+    aircraft(pos,0,3.2,INK,false)
+    box(652,pos.y-4,19,8,3,CORAL)
+    label(Vector2(720,379),["迷 你 机 场","Mini Airport"][lang],60)
+    if saved:choice(520,["继续","Continue"][lang],"resume",true)
+    choice(599 if saved else 520,["开始","Start"][lang],"new",not saved)
+    choice(678 if saved else 600,["设置","Settings"][lang],"settings")
+    button(Vector2(70,828),"lesson",30)
+    if not OS.has_feature("web"):button(Vector2(1368,828),"exit",30)
+    if saved:choice(757,["存档","Saves"][lang],"archive")
+
+func preferences():
+    button(Vector2(62,62),"back",30)
+    label(Vector2(720,150),["设置","Settings"][lang],45)
+    var dims=DisplayServer.window_get_size()
+    var titles=[["显示模式","分辨率","语言","音效"],["Display","Resolution","Language","Audio"]][lang]
+    var values=[(["全屏","Fullscreen"] if fullscreen() else ["窗口","Windowed"])[lang],"%d × %d"%[dims.x,dims.y],["简体中文","English"][lang],(["开启","On"] if sound else ["关闭","Off"])[lang]]
+    for i in 4:
+        var y=305+i*105
+        label(Vector2(515,y),titles[i],26)
+        box(715,y-33,350,66,33,LIGHT)
+        label(Vector2(890,y),values[i],26)
+        areas.append([Rect2(715,y-33,350,66),["wide","resolution","language","audio"][i]])
+    button(Vector2(720,790),"exit",28)
+
+func _draw():
+    hits.clear()
+    areas.clear()
+    rect(0,0,1440,900,Color("f6f4ec"))
+    match screen:
+        "home":menu()
+        "prefs":preferences()
+        "map":atlas()
+        "archive":
+            button(Vector2(62,62),"back",30,false,"home")
+            if page>0:button(Vector2(320,450),"back",28,false,"newer")
+            if (page+1)*9<files.size():button(Vector2(1120,450),"play",28,false,"older")
+            for i in mini(files.size()-page*9,9):
+                var y=120+78*i
+                var idx=page*9+i
+                var data=previews[files[idx]]
+                choice(y,data[2],"slot"+str(idx))
+                icon(MODES[data[0]],Vector2(510,y),INK)
+                label(Vector2(991,y),[["上海","深圳","东京"],["Shanghai","Shenzhen","Tokyo"]][lang][data[1]],22)
+        "modes":
+            button(Vector2(60,60),"back",28,false,"atlas")
+            for i in 4:
+                var q=Vector2(330+i*260,415)
+                var col=[Color("d59431"),CORAL,SKY,Color("735eb0")][i]
+                disk(q,92+(4 if hover.distance_to(q)<95 else 0),col if mode==i else LIGHT)
+                if mode==i:ring(q,106,col,3)
+                icon(MODES[i],q,LIGHT if mode==i else col,3)
+                hits.append([q,105,"mode"+str(i)])
+            button(Vector2(720,704),"begin",52,true)
+        "play":
+            if plan in [1,2]:marine()
+            else:field()
+            if plan>=0:planner()
+            elif tool=="erase":
+                view_matrix(camera())
+                erase_at(hover,true)
+                view_pose(Vector2.ZERO)
+
+func shot(name):
+    queue_redraw()
+    await RenderingServer.frame_post_draw
+    var img=get_viewport().get_texture().get_image()
+    img.save_png(OS.get_environment("MINI_AIRPORT_VERIFY_DIR").path_join(name+".png"))
+
+func test_drag(a,b):
+    touch_mouse(a,true)
+    var e=InputEventMouseMotion.new()
+    e.position=b
+    e.relative=b-a
+    _input(e)
+    touch_mouse(b,false)
+
+func test_click(p):
+    var ev=InputEventMouseButton.new()
+    ev.position=p
+    ev.button_index=MOUSE_BUTTON_LEFT
+    ev.pressed=true
+    _input(ev)
+    ev.pressed=false
+    _input(ev)
+
+func test_run():
+    await get_tree().process_frame
+    await shot("home")
+    if saved:
+        press(Vector2(720,520))
+        print("CONTINUE ",screen," ",history)
+        assert(screen=="play")
+        home()
+        await shot("continue")
+    press(Vector2(720,678 if saved else 600))
+    await shot("settings")
+    press(Vector2(62,62))
+    await shot("return_menu")
+    press(Vector2(720,599 if saved else 520))
+    await shot("choose")
+    press(Vector2(1350,817))
+    assert(screen=="modes")
+    await shot("choose_mode")
+    press(Vector2(1110,415))
+    await shot("modes")
+    press(Vector2(720,704))
+    print("NEW ",screen," ",mode," ",history)
+    assert(screen=="play")
+    assert(mode==3 and history==0)
+    mode=0
+    plan_roads()
+    tool="erase"
+    hover=Vector2(396,416)
+    await shot("erase")
+    press(Vector2(396,416))
+    assert(segments.size()==39 and not graph[Vector2(384,416)].has(Vector2(408,416)))
+    place_gate(0)
+    place_gate(1)
+    press(Vector2(663,547))
+    assert(gates.has(1) and not gates.has(0))
+    print("ERASE ",segments.size()," ",gates.keys())
+    home()
+    for j in 3:
+        map_page(j)
+        await shot("city"+str(j))
+    for k in 15:
+        set_site(k)
+        begin()
+        assert(bridges==10 and stock==50)
+        activate("ready")
+        assert(linked() and stock==10 and gates.size()==2)
+    set_site(0)
+    begin(true)
+    await shot("lesson")
+    for k in 3:press(Vector2(120,222))
+    for k in 220:simulate(.05)
+    await shot("game")
+    print("FIRST ",history)
+    for k in 14200:simulate(.05)
+    print("DAY ",days," ",history," ",pax," ",bridges," ",stock)
+    assert(history>=10 and pax>0)
+    planes=[]
+    pending=0
+    history=299
+    daily=99
+    reward()
+    assert(renew==1 and permits==1 and piers==1)
+    activate("renew")
+    activate("parallel")
+    activate("grow")
+    activate("hangar")
+    for i in range(2,6):place_gate(i)
+    await shot("upgrade")
+    save_run()
+    var first=history
+    load_run()
+    assert(history==first and gates.size()==6 and linked())
+    for testmode in 3:
+        mode=testmode
+        begin()
+        activate("ready")
+        activate("grow")
+        activate("grow")
+        for j in range(2,6):place_gate(j)
+        for step in 72000:simulate(.05)
+        print("MODE ",mode, " history ",history, " day ",days," lost ",lose," awards ",permits," jam ",block_count)
+        assert(history>100 or lose)
+    for m in 4:
+        mode=m
+        begin()
+        activate("ready")
+        for s in 50000:simulate(.05)
+        print("SLOW ",m, " lost ",lose, " total ", history," block ",block_count)
+        if m>=2:assert(not lose)
+    map_page(2)
+    activate('mode3')
+    await shot("creative_map")
+    begin()
+    activate('parallel')
+    activate('extend')
+    activate('extend')
+    activate('hangar')
+    activate('pier')
+    for i in 4:activate('grow')
+    for i in 10:place_gate(i)
+    activate('renew')
+    plan_roads()
+    commit(subdivide(Vector2(192,368),Vector2(1200,368)))
+    assert(segments.size()>50 and gates.size()==10 and second and runway==2 and hangar and stock==50 and bridges==10)
+    activate('ready')
+    for i in 4300:simulate(.05)
+    await shot("creative")
+    print("FREE ",segments.size()," ",gates.size()," ",history," ",lose)
+    activate("erase")
+    unbuild(slot_pos(3))
+    unbuild(Vector2(720,200))
+    assert(not second and gates.size()==9)
+    mode=0
+    set_site(1)
+    begin()
+    history=499
+    assert(not service_ok(0))
+    reward()
+    assert(service_ok(0) and not service_ok(3))
+    history=3000
+    assert(not service_ok(1) and not service_ok(2) and service_ok(3))
+    set_site(10)
+    begin()
+    history=3000
+    activate("hangar")
+    assert(linked() and hangar)
+    for i in 4:
+        activate(SERVICES[i])
+        if i in [1,2]:
+            for item in coasts[str(site)]:
+                if valid_site(pt(item)):
+                    pick=pt(item)
+                    break
+            tier=2
+            if i==2:await shot("docks")
+        else:
+            pick=Vector2(252,660 if i==0 else 768)
+            tier=1 if i==0 else 0
+            rail_press(pick)
+            rail_press(border_port(3))
+            rail_release(pick)
+        activate("confirm")
+    activate("ready")
+    spawn_id=6
+    var saw=false
+    for step in 1800:
+        simulate(.05)
+        for a in planes:
+            if a.phase=="park" and a.p.y>547 and not saw:
+                saw=true
+                await shot("taxi_in")
+    print("STORAGE ",stored," spur ",saw," TRANSFERS ",carried)
+    assert(saw and stored==1 and carried.min()>0)
+    activate("transit")
+    await shot("links")
+    save_run()
+    load_run()
+    assert(stored==1 and carried.min()>0 and not transit.has(false))
+    begin()
+    history=3000
+    for e in [[432,320,432,392],[432,392,960,392],[960,320,960,392]]:
+        commit(subdivide(Vector2(e[0],e[1]),Vector2(e[2],e[3])))
+    activate("hangar")
+    assert(hangar and feeder()==Vector2(960,392))
+    spawn_id=6
+    activate("ready")
+    for step in 1800:simulate(.05)
+    print("CUSTOM ",feeder()," stored ",stored)
+    assert(stored==1)
+    mode=3
+    set_site(0)
+    begin()
+    await shot("before_clear")
+    press(Vector2(1032,830))
+    press(Vector2(720,320))
+    press(Vector2(720,572))
+    save_run()
+    load_run()
+    activate("ready")
+    print("EMPTY ",terminal," ",primary," ",paused)
+    assert(terminal==0 and not primary and paused)
+    await shot("blank")
+    press(Vector2(798,830))
+    press(Vector2(360,320))
+    finish_strip(Vector2(1080,320))
+    press(Vector2(564,830))
+    press(Vector2(720,570))
+    press(Vector2(315,570))
+    press(Vector2(315,570))
+    assert(extras.size()==2 and extras[1].n==2)
+    press(Vector2(720,830))
+    await shot("snap")
+    test_click(Vector2(608,504))
+    print("WINGS ",wings)
+    assert(wings.size()==1)
+    test_click(Vector2(608,504))
+    assert(wings[0].n==2)
+    test_drag(Vector2(761,569),Vector2(850,478))
+    for k in slot_list():place_gate(k)
+    activate("ready")
+    for i in 1600:simulate(.05)
+    print("REBUILT ",history," ",gates.size()," ",wings.size())
+    assert(history>0)
+    await shot("campus")
+    save_run()
+    load_run()
+    assert(extras.size()==2 and wings.size()==2 and custom.size()==12)
+    begin()
+    activate("parallel")
+    activate("ready")
+    unbuild(Vector2(720,320))
+    activate("ready")
+    for step in 1600:simulate(.05)
+    print("SECOND ONLY ",history)
+    assert(history>0 and not primary and second)
+    begin()
+    await shot("layout_start")
+    press(Vector2(564,830))
+    await shot("catalog")
+    press(Vector2(1080,151))
+    press(Vector2(802,232))
+    press(Vector2(720,570))
+    print("TEMPLATE ",designs," slots ",slot_list())
+    assert(designs.has(0) and designs[0][0]==9)
+    for i in slot_list():place_gate(i)
+    activate("ready")
+    await shot("star")
+    for step in 1800:simulate(.05)
+    assert(history>0)
+    begin()
+    activate("depot")
+    support_click(Vector2(246,666))
+    activate("pad")
+    support_click(Vector2(366,492))
+    print("SUPPORT ",hangar," ",pads)
+    assert(hangar and pads.size()==1)
+    activate("ready")
+    await shot("support")
+    begin()
+    activate("pier")
+    pier_click(Vector2(648,504))
+    pier_click(Vector2(602,452))
+    assert(wings[0].n==2 and wing_node(wings[0],2).x==602)
+    await shot("bend")
+    for k in 10:
+        begin()
+        chosen=k
+        spacing=2
+        layout_click(Vector2(720,570))
+        assert(designs[0][0]==k and slot_list().size()>=3)
+        for idx in slot_list():place_gate(idx)
+        activate("ready")
+        for step in 400:simulate(.05)
+        assert(history>0)
+        if k in [4,9]:
+            await shot('cross' if k==4 else 'star')
+            for step in 8000:simulate(.05)
+            print('RADIAL ',k,' ',history,' ',gates.size())
+    save_run()
+    load_run()
+    print("DESIGNS ",designs," ",custom.size())
+    assert(designs[0][0]==9 and custom.size()>=15)
+    assert(not flanked and not second and primary)
+    activate("ready")
+    for step in 280:simulate(.05)
+    await shot("daxing")
+    unbuild(Vector2(720,320))
+    assert(not primary and not second)
+    chosen=9
+    layout_click(Vector2(720,606))
+    assert(not primary and not second and not flanked)
+    set_site(5)
+    begin()
+    assert(axis(0)[0].x==axis(0)[1].x)
+    activate("ready")
+    for step in 1800:simulate(.05)
+    print("BAOAN ",history)
+    await shot("baoan")
+    set_site(0)
+    begin()
+    activate("strip")
+    runway_drag(axis(0)[1])
+    finish_strip(Vector2(985,142))
+    activate("ready")
+    for step in 2000:simulate(.05)
+    print("CUSTOM AXIS ",axis(0)," score ",history)
+    assert(history>=2)
+    save_run()
+    load_run()
+    assert(axis(0)[1]==Vector2(985,142))
+    await shot("diagonal")
+    begin()
+    layout_click(Vector2(360,206))
+    assert(extras.size()==1)
+    activate("pier")
+    var picks=root_points()
+    for owner in [0,1]:
+        for w in picks:
+            if w.owner==owner:
+                pier_click(w.root+w.step)
+                break
+    print("T1 T2 ",wings.size())
+    assert(wings.size()==2)
+    await shot("two_halls")
+    begin()
+    chosen=9
+    spacing=2
+    layout_click(Vector2(720,570))
+    activate("pier")
+    assert(root_points().size()>0)
+    await shot("radial_edit")
+    activate("layout")
+    await shot("handles")
+    var center=pivot(buildings()[0])
+    var pt0=arm_pos(buildings()[0],0)
+    var down=InputEventMouseButton.new()
+    down.button_index=MOUSE_BUTTON_LEFT
+    down.position=pt0
+    down.pressed=true
+    _input(down)
+    assert(gesture==0 and tool=="geometry")
+    var motion=InputEventMouseMotion.new()
+    motion.position=center+Vector2.from_angle(deg_to_rad(-192))*102
+    _input(motion)
+    down.position=motion.position
+    down.pressed=false
+    _input(down)
+    assert(arm_pos(focus(),0).distance_to(pt0)>12 and rays(focus())[1]==-147)
+    gesture=10
+    twist(center+Vector2(130,25))
+    gesture=11
+    twist(Vector2(902,828))
+    gesture=-1
+    await shot("geometry")
+    finish_edit()
+    print("EDIT ",angles," ",branches," ",lengths," ",slot_list().size())
+    assert(slot_list().size()>15)
+    for i in slot_list():place_gate(i)
+    activate("ready")
+    await shot("expanded")
+    assert(not second and not flanked and primary)
+    save_run()
+    load_run()
+    assert(slot_list().size()>15)
+    begin()
+    plan_roads()
+    place_gate(0)
+    place_gate(1)
+    activate("pier")
+    pier_click(Vector2(438,555))
+    assert(wings.size()==1 and wings[0].owner==-1)
+    var extra_id=wings[0].id*100
+    assert(gates.has(extra_id) and slot_free(0)<100)
+    for k in [0,1]:planes.append({"id":k+10,"g":k,"phase":"unload","r":0})
+    assert(slot_free(0)==extra_id)
+    planes.append({"id":12,"g":extra_id,"phase":"unload","r":0})
+    assert(slot_free(0)==REMOTE)
+    var spawned=new_plane(0)
+    assert(spawned and planes[-1].g==REMOTE)
+    var jet=planes[-1]
+    planes=[jet]
+    for j in 2000:
+        tick(jet,.05)
+        if jet.phase=="shuttle":break
+    assert(jet.phase=="shuttle" and pax==0)
+    tick(jet,10)
+    assert(pax==0)
+    tool=""
+    await shot("overflow")
+    tick(jet,10.1)
+    assert(pax==jet.passengers)
+    cooldown[0]=0.0
+    for j in 2000:
+        if planes.is_empty():break
+        tick(jet,.05)
+    assert(planes.is_empty())
+    print("OVERFLOW PASS ",pax)
+    activate("pier")
+    pier_click(Vector2(438,555))
+    assert(transfer_delay(extra_id)==20)
+    await shot("bus_select")
+    test_click(Vector2(976,145))
+    assert(transfer_delay(extra_id)==8)
+    await shot("satellite")
+    save_run()
+    load_run()
+    assert(transfer_delay(extra_id)==8)
+    activate("pier")
+    down.position=Vector2(655,570)
+    down.pressed=true
+    _input(down)
+    down.position=Vector2(438,555)
+    down.pressed=false
+    _input(down)
+    assert(transfer_delay(extra_id)==0 and satellite(wings[0].id).is_empty())
+    await shot("joined")
+    activate("mono_service")
+    assert(transfer_delay(extra_id)==0)
+    unbuild(Vector2(552,561))
+    assert(transfer_delay(extra_id)==20)
+    begin()
+    chosen=9
+    layout_click(Vector2(720,570))
+    activate("bridge")
+    await shot("before_manual")
+    for j in 5:
+        var bb=buildings()[0]
+        var u=(arm_pos(bb,j)-pivot(bb)).normalized()
+        press(pivot(bb)+u*80+u.orthogonal()*22)
+    print("MANUAL ",manual.size()," ",gates.size())
+    assert(manual.size()>=4)
+    save_run()
+    load_run()
+    assert(manual.size()>=4 and gates.size()>=4)
+    await shot("custom_gates")
+    test_click(Vector2(954,830))
+    assert(tool=="geometry")
+    await shot("before_size")
+    test_click(Vector2(928,828))
+    gesture=-1
+    await shot("edit_size")
+    test_click(Vector2(1360,60))
+    assert(span(buildings()[0])>1.8)
+    activate("bridge")
+    for j in 5:
+        var bb=buildings()[0]
+        var u=(arm_pos(bb,j)-pivot(bb)).normalized()
+        for side in [-1,1]:
+            for along in [89,115,141,167]:
+                test_click(pivot(bb)+u*along+u.orthogonal()*side*21)
+        test_click(arm_pos(bb,j)+u*23)
+    print("DENSE ",gates.size()," manual ",manual.size())
+    assert(gates.size()>27)
+    activate("ready")
+    await shot("dense")
+    for n in 1100:simulate(.05)
+    assert(history>0)
+    begin()
+    activate("metro")
+    tier=1
+    var testp=Vector2(360,660)
+    rail_press(testp)
+    rail_press(border_port(3))
+    rail_release(testp)
+    assert(exchanges().is_empty())
+    rail_press(border_port(0))
+    rail_release(border_port(7))
+    assert(tracks.size()==1)
+    tier=2
+    rail_press(testp)
+    assert(exchanges().is_empty())
+    rail_press(border_port(5))
+    rail_release(testp)
+    assert(exchanges().size()==1)
+    rail_press(border_port(0))
+    rail_release(border_port(7))
+    assert(tracks.size()==2)
+    rail_press(Vector2(720,570))
+    assert(rail_nodes.size()==2)
+    activate("confirm")
+    activate("hub")
+    hub_press(Vector2(720,570))
+    activate("metro")
+    tier=2
+    rail_press(Vector2(720,570))
+    rail_press(border_port(1))
+    rail_release(Vector2(720,570))
+    assert(rail_nodes.size()==3 and tracks.size()==3)
+    print("METRO ",rail_nodes.size()," ",tracks.size()," ",exchanges())
+    await shot("metro")
+    activate("confirm")
+    save_run()
+    load_run()
+    assert(exchanges().size()==1 and tracks.size()==3)
+    activate("rail")
+    tier=1
+    rail_press(Vector2(342,660))
+    rail_press(border_port(3))
+    rail_release(Vector2(342,660))
+    rail_press(Vector2(1008,690))
+    rail_press(border_port(7))
+    rail_release(Vector2(1008,690))
+    await shot("rail")
+    activate("confirm")
+    print("TRAINS ",rail_nodes.size()," ",tracks.size())
+    assert(rail_nodes.size()==5)
+    activate("metro")
+    tier=1
+    rail_remove=true
+    rail_press(border_port(3))
+    assert(exchanges().is_empty())
+    activate("cancel")
+    assert(exchanges().size()==1)
+    for m in 3:
+        mode=m
+        begin()
+        place_gate(0)
+        place_gate(1)
+        for goal in [300,500,1000,3000,6000,100000]:
+            history=goal-1
+            reward()
+            if goal==300:
+                await shot("upgrade_offer")
+                test_click(Vector2(954,830))
+                await shot("upgrade_review")
+                test_click(Vector2(1360,60))
+                assert(renew==0 and stages.get(0)==1)
+            else:
+                activate("geometry")
+                assert(tool=="geometry")
+                activate("apply_edit")
+        print("UPGRADE ",mode," ",international()," ",span(buildings()[0]))
+        assert(international())
+        await shot("modern")
+        var pos=road_paths["0o"][10]
+        var pressed_road=road_press(pos)
+        assert(pressed_road)
+        _process(.4)
+        road_move(pos+Vector2(30,19))
+        end_road()
+        assert(not roads.is_empty())
+    mode=3
+    set_site(0)
+    begin()
+    activate("bridge")
+    await shot("five_preview")
+    for i in [0,1,90,91,92]:test_click(slot_pos(i))
+    assert(gates.size()==5)
+    activate("ready")
+    for j in 1000:simulate(.05)
+    assert(history>0)
+    await shot("five")
+    begin()
+    activate("layout")
+    chosen=0
+    layout_click(Vector2(720,570))
+    activate("pier")
+    await shot("free_pier")
+    test_drag(Vector2(692,558),Vector2(575,461))
+    test_drag(Vector2(748,558),Vector2(865,461))
+    assert(wings.size()==2)
+    activate("layout")
+    move_view(MID,.6)
+    await shot("map_wide")
+    test_click(Vector2(1210,151))
+    test_click(camera()*Vector2(720,570))
+    test_click(camera()*Vector2(720,990))
+    print("MIRROR ",extras," ",wings.size()," ",angles)
+    assert(extras.size()==1 and wings.size()==4 and extras[0].p.y>900)
+    tool=""
+    move_view(MID,1.3,Vector2(0,-206))
+    await shot("paired")
+    var pos2=camera()*Vector2(720,570)
+    var anchor=world_pos(pos2)
+    move_view(pos2,1.5)
+    assert(world_pos(pos2).distance_to(anchor)<.1)
+    save_run()
+    load_run()
+    assert(extras.size()==1 and wings.size()==4)
+    print("CHECK COMPLETE")
+    get_tree().quit()

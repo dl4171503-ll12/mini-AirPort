@@ -1,0 +1,18 @@
+MiniAirport / 迷你机场
+
+Map artwork uses simplified, reprojected and recolored data from the following sources.
+
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+Zanaga et al. (2022), ESA WorldCover 10 m 2021 v200
+https://doi.org/10.5281/zenodo.7254221
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+
+Waterways © OpenStreetMap contributors, ODbL 1.0
+https://www.openstreetmap.org/copyright
+Via OpenFreeMap https://openfreemap.org/ and OpenMapTiles https://openmaptiles.org/
+
+Airport and runway coordinates from OurAirports (public domain)
+https://ourairports.com/data/
+
+Godot Engine and third-party notices are included in Godot-LICENSE.txt and Godot-COPYRIGHT.txt.
+Airport layouts, proposed sites and downtown symbols are game designs. Not for navigation or planning.

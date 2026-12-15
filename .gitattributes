@@ -1,0 +1,9 @@
+* text=auto
+*.wasm binary
+*.pck binary
+*.png binary
+*.ico binary
+*.ttf binary
+*.js -text
+*.html -text
+*.gd text eol=lf

@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - run: test -s web/index.html && test -s web/game.wasm && test -s web/game.pck
+      - run: python3 tools/prepare_pages.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

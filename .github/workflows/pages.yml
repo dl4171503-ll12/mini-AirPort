@@ -23,7 +23,7 @@ jobs:
       - run: python3 tools/prepare_pages.py
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: public
       - id: deployment
         uses: actions/deploy-pages@v4
 

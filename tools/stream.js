@@ -44,6 +44,7 @@ async function prepareGame(){
    document.getElementById('progress').style.width=percent+'%';
    meter.textContent=percent===100?'100%':percent+'%  ·  '+(received/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' MB';
  };
+ const expected=/*HASHES*/;
  let loadFile;
  const fromDisk=new Promise(resolve=>loadFile=resolve);
  if(!offline){
@@ -62,18 +63,17 @@ async function prepareGame(){
        const start=raw.indexOf(', embedded={');
        if(start<0)throw Error('format');
        const data=JSON.parse(raw.slice(start+11,raw.indexOf('};',start)+1));
-       const parts=new Map();
-       for(const [key,size] of blocks){
-         const bytes=Uint8Array.from(atob(data[key]),c=>c.charCodeAt(0));
-         if(bytes.length!==size||await sha(bytes)!==key)throw Error('version');
-         parts.set(key,bytes);
+       const imported=JSON.parse(raw.split('const manifest=')[1].split(', embedded=')[0]);
+       const local={};
+       for(const name of Object.keys(expected)){
+         const blob=new Blob(imported[name].map(([key])=>Uint8Array.from(atob(data[key]),c=>c.charCodeAt(0))));
+         const stream=blob.stream().pipeThrough(new DecompressionStream('gzip'));
+         const plain=await new Response(stream).arrayBuffer();
+         if(await sha(plain)!==expected[name])throw Error('version');
+         local[name]=plain;
        }
-       for(const [key,bytes] of parts){
-         result.set(key,bytes);
-         if(cache)try{await cache.put(key+'.bin',new Response(bytes))}catch{}
-       }
-       received=total;report();choose.remove();loadFile();
-       if(!retry.hidden)location.reload();
+       received=total;report();choose.remove();loadFile(local);
+       retry.hidden=true;
      } catch {choose.textContent='请选择当前版本的 MiniAirport-Offline.html';picker.value=''}
    };
  }
@@ -105,13 +105,17 @@ async function prepareGame(){
      result.set(key,a);received+=size;report();
    }
  }
- await Promise.race([Promise.all(Array.from({length:4},worker)),fromDisk]);
+ const importedFiles=await Promise.race([Promise.all(Array.from({length:4},worker)).then(()=>null).catch(err=>{showProblem(err);return fromDisk}),fromDisk]);
  preparing=false;
  const files={};
  for(const [name,list] of Object.entries(manifest)){
-   const packed=new Blob(list.map(([key])=>result.get(key)));
-   const stream=packed.stream().pipeThrough(new DecompressionStream('gzip'));
-   files[name]=new Blob([await new Response(stream).arrayBuffer()],{type:name.endsWith('wasm')?'application/wasm':name.endsWith('.js')?'text/javascript':'application/octet-stream'});
+   let plain=importedFiles?.[name];
+   if(!plain){
+     const packed=new Blob(list.map(([key])=>result.get(key)));
+     const stream=packed.stream().pipeThrough(new DecompressionStream('gzip'));
+     plain=await new Response(stream).arrayBuffer();
+   }
+   files[name]=new Blob([plain],{type:name.endsWith('wasm')?'application/wasm':name.endsWith('.js')?'text/javascript':'application/octet-stream'});
  }
  window.fetch=(url,opts)=>{
    const path=typeof url==='string'?url.split('/').pop():'';

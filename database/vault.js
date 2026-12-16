@@ -3,6 +3,7 @@ window.MiniAirportVault = (() => {
   const name = 'mini-airport-saves', prefix = name + ':pending:';
   const slots = new Map(), recent = new Map();
   let db, chain = Promise.resolve();
+  let manualStamp = 0, manualState = 0;
   const valid = row => row && /^airport_(?:v3|[0-9]+)\.save$/.test(row.slot) &&
     Number.isSafeInteger(row.at) && typeof row.data === 'string' && row.data.length > 20;
   function retain(row) {
@@ -34,11 +35,15 @@ window.MiniAirportVault = (() => {
       const lookup=table.index('slot').getAllKeys(row.slot);
       lookup.onsuccess=()=>{for(const id of lookup.result.slice(0,-16))table.delete(id)};
       tx.oncomplete=()=>{
+        if(row.at===manualStamp)manualState=1;
         try { if (JSON.parse(localStorage.getItem(key))?.at===row.at) localStorage.removeItem(key); } catch {}
         resolve();
       };
       tx.onabort=()=>reject(tx.error);
-    })).catch(report);
+    })).catch(e=>{
+      if(row.at===manualStamp)manualState=-1;
+      report(e);
+    });
   }
   const ready=(async()=>{
     try {
@@ -73,8 +78,10 @@ window.MiniAirportVault = (() => {
   return {ready,download,report,
     heads:()=>JSON.stringify([...slots.values()]),
     versions:()=>JSON.stringify([...recent.values()].flatMap(list=>list.slice(1)).sort((a,b)=>b.at-a.at)),
-    putFile(slot,at,data){
+    saveState:()=>manualState,
+    putFile(slot,at,data,manual=false){
       const row={slot,at:Number(at),data};
+      if(manual){manualStamp=row.at;manualState=0;}
       if(!valid(row))return report(Error('invalid save'));
       if(slots.get(slot)?.data===data)return;
       retain(row);persist(row);

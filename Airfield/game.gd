@@ -128,6 +128,9 @@ var theme=0
 var clock_badge=0.0
 var drag_from=Vector2.ZERO
 var taxi_samples=[]
+var straight_taxi=false
+var saving_now=false
+var save_feedback=0.0
 var lane_cells={}
 var taxi_target=[]
 var home_plane=0.0
@@ -219,6 +222,9 @@ func notice(key,noise="ping"):
     cue(noise)
 
 func reset():
+    straight_taxi=false
+    saving_now=false
+    save_feedback=0.0
     use_base=false
     economy=false
     base_dirty=true
@@ -339,6 +345,7 @@ func home():
     screen="home"
     files.clear()
     previews.clear()
+    var stamps={}
     page=0
     if not check or OS.get_environment("MINI_AIRPORT_READ_TEST")=="1":
         for name in DirAccess.get_files_at("user://"):
@@ -349,8 +356,9 @@ func home():
             var d=file.get_var()
             if d is Dictionary and d.has_all(["site","mode","segments","planes","gates","history"]) and d.site in range(15) and d.mode in range(4) and not d.get("lose",false):
                 files.append(path)
-                previews[path]=[d.mode,int(d.site/5),Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path)+Time.get_time_zone_from_system().bias*60,true).left(16)]
-        files.sort_custom(func(a,b):return FileAccess.get_modified_time(a)>FileAccess.get_modified_time(b) or (FileAccess.get_modified_time(a)==FileAccess.get_modified_time(b) and a>b))
+                stamps[path]=int(d.get("saved_at",FileAccess.get_modified_time(path)*1000))
+                previews[path]=[d.mode,int(d.site/5),Time.get_datetime_string_from_unix_time(int(stamps[path]/1000)+Time.get_time_zone_from_system().bias*60,true).left(16)]
+        files.sort_custom(func(a,b):return stamps[a]>stamps[b] or (stamps[a]==stamps[b] and a>b))
     saved=not files.is_empty()
     if saved:savefile=files[0]
     set_site(0)
@@ -1685,14 +1693,13 @@ func taxi_snap(p):
     return q
 
 func taxi_stroke(p,final=false):
-    if not manual_start and mode!=3:return subdivide(drag_from,snap(p))
     var q=taxi_snap(p) if final else p.clamp(WORLD.position+Vector2(18,18),WORLD.end-Vector2(18,18))
     if taxi_samples.is_empty():taxi_samples=[drag_from]
-    if not final and taxi_samples[-1].distance_to(q)>=14:
+    if not straight_taxi and not final and taxi_samples[-1].distance_to(q)>=14:
         if taxi_samples.size()>1 and Geometry2D.get_closest_point_to_segment(taxi_samples[-1],taxi_samples[-2],q).distance_to(taxi_samples[-1])<2.5:
             taxi_samples.pop_back()
         taxi_samples.append(q)
-    var points=taxi_samples.duplicate()
+    var points=[drag_from] if straight_taxi else taxi_samples.duplicate()
     if points.size()>1 and points[-1].distance_to(q)<12:points.pop_back()
     if points[-1].distance_to(q)<2:return points
     points.append(q)
@@ -2556,7 +2563,7 @@ func simulate(delta):
         paused=true
         cue("warn")
 
-const SAVE_KEYS="site mode manual_start manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
+const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
 var vault=null
 var versions=[]
 var revision_page=false
@@ -2645,14 +2652,19 @@ func checkpoint():
     if screen=="play" and not lose and tool!="geometry" and plan<0 and not drag and not bending and sketch.is_empty() and pier_origin==Vector2.INF:
         save_run()
 
-func save_run():
+func save_result(ok):
+    saving_now=false
+    save_feedback=2.0 if ok else -2.0
+    cue("reward" if ok else "warn")
+
+func save_run(explicit=false):
     if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
     if tool=="geometry" or plan in [0,3]:return
     if check:savefile="user://verify-only.save"
     var data={}
     for key in SAVE_KEYS.split(" "):data[key]=get(key)
     var payload=var_to_bytes(data)
-    if last_file==savefile and payload==last_blob and FileAccess.file_exists(savefile):return
+    if not explicit and last_file==savefile and payload==last_blob and FileAccess.file_exists(savefile):return
     last_stamp=maxi(last_stamp+1,int(Time.get_unix_time_from_system()*1000))
     data.saved_at=last_stamp
     var raw=var_to_bytes(data)
@@ -2660,10 +2672,15 @@ func save_run():
     header.resize(4)
     header.encode_u32(0,raw.size())
     header.append_array(raw)
-    if vault!=null:vault.putFile(savefile.get_file(),last_stamp,Marshalls.raw_to_base64(header))
+    if vault!=null:vault.putFile(savefile.get_file(),last_stamp,Marshalls.raw_to_base64(header),explicit)
     if not write_snapshot(savefile,header):
+        if explicit:save_result(false)
         notice("locked","warn")
         return
+    if explicit:
+        saving_now=vault!=null
+        save_feedback=0.0
+        if not saving_now:save_result(not OS.has_feature("web"))
     last_file=savefile
     last_blob=payload
     saved=true
@@ -2719,6 +2736,14 @@ func _notification(what):
         save_run()
 
 func activate(key):
+    if key=="save_game":
+        if screen=="play" and not lose and plan<0 and tool!="geometry" and lesson==0:
+            save_run(true)
+        return
+    if key in ["free_taxi","straight_taxi"]:
+        straight_taxi=key=="straight_taxi"
+        cue("ping")
+        return
     base_dirty=true
     cue()
     if key in ["bus_service","mono_service"]:
@@ -3478,6 +3503,10 @@ func game_input(event):
 
 func _process(delta):
     t+=delta
+    save_feedback=move_toward(save_feedback,0.0,delta)
+    if saving_now:
+        var state=vault.saveState()
+        if state!=0:save_result(state==1)
     keyboard_view(delta)
     if hold_id!="":
         hold_time+=delta
@@ -3548,6 +3577,21 @@ func icon(tag,p,c,sz=1.0):
         return
     view_pose(p,0,Vector2.ONE*sz)
     match tag:
+        "disk_save":
+            stroke([Vector2(-13,-13),Vector2(7,-13),Vector2(13,-7),Vector2(13,13),Vector2(-13,13),Vector2(-13,-13)],c,3)
+            rect(-7,-12,11,9,c)
+            stroke([Vector2(-7,12),Vector2(-7,3),Vector2(7,3),Vector2(7,12)],c,3)
+        "failed_save":
+            line(Vector2(0,-13),Vector2(0,4),c,4)
+            disk(Vector2(0,11),2.5,c)
+        "free_taxi","straight_taxi":
+            var pts=[]
+            for i in 25:
+                var u=i/24.0
+                pts.append(Vector2(-15+30*u,9-18*u if tag=="straight_taxi" else -9*sin(TAU*u)))
+            stroke(pts,c,3)
+            disk(pts[0],3.5,c)
+            disk(pts[-1],3.5,c)
         "mirror":
             for y in [-1,1]:poly([Vector2(-15,y*5),Vector2(15,y*5),Vector2(0,y*17)],c)
             dashed(Vector2(-19,0),Vector2(19,0),c,2,4)
@@ -4599,7 +4643,16 @@ func hud():
         button(Vector2(657,451),"home",33)
         button(Vector2(752,451),"reset",43,true)
         return
-    if international():icon("star",Vector2(180,59),HONEY,1.3)
+    var save_icon="disk_save"
+    if saving_now:save_icon="reset"
+    elif save_feedback>0:save_icon="confirm"
+    elif save_feedback<0:save_icon="failed_save"
+    button(Vector2(189,60),save_icon,26,save_feedback<0,"save_game")
+    if save_feedback>0:ring(Vector2(189,60),27,SKY,3)
+    if tool=="taxi":
+        button(Vector2(372,750),"free_taxi",29,not straight_taxi)
+        button(Vector2(444,750),"straight_taxi",29,straight_taxi)
+    if international():icon("star",Vector2(246,59),HONEY,1.3)
     button(Vector2(61,60),"back",26,false,"leave")
     button(Vector2(125,60),"settings",26)
     var state="ready" if paused else "pause"
@@ -5167,6 +5220,18 @@ func test_run():
     test_drag(Vector2(220,218),Vector2(584,312))
     test_drag(Vector2(405,152),Vector2(405,418))
     assert(not path_to(segments[0][0],segments[-1][1]).is_empty())
+    drag_from=Vector2(140,340)
+    taxi_samples=[drag_from,Vector2(200,450)]
+    activate("free_taxi")
+    assert(taxi_stroke(Vector2(300,340),true).any(func(q):return q.y>390))
+    activate("straight_taxi")
+    assert(taxi_stroke(Vector2(300,340),true).all(func(q):return q.y==340))
+    activate("save_game")
+    assert(save_feedback>0)
+    straight_taxi=false
+    load_run()
+    assert(straight_taxi and extras[0].p==Vector2(882,642))
+    print("LINE MODES AND MANUAL SAVE OK")
     print("MOVE AND CROSSING OK")
     print("GUIDE AND FOUR STARTS OK")
     mode=0

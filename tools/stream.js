@@ -124,6 +124,15 @@ async function prepareGame(){
  };
  const script=document.createElement('script');
  let engine=await files['game.js'].text();
+ // Keep the engine's input scaling and render size on the same pixel ratio.
+ engine=engine.replace('GodotDisplayScreen.hidpi?window.devicePixelRatio||1:1',
+   'GodotDisplayScreen.hidpi?Math.min(window.devicePixelRatio||1,Math.max(1,1920/Math.max(innerWidth,innerHeight))):1');
+ const surface=document.getElementById('canvas');
+ surface.tabIndex=0;
+ surface.addEventListener('pointerdown',()=>surface.focus({preventScroll:true}));
+ surface.addEventListener('keydown',e=>{
+   if(e.key.startsWith('Arrow')&&!e.altKey&&!e.ctrlKey&&!e.metaKey)e.preventDefault();
+ });
  if(offline) {
    engine=engine.split("navigator.serviceWorker.getRegistration()").join("Promise.resolve(undefined)");
    for(const f of ['game.audio.worklet.js','game.audio.position.worklet.js']){

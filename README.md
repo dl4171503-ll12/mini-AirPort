@@ -8,7 +8,7 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.1 桌面版均从空地开局。选择「继续」会保留旧存档已有的建筑。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.2 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
 
 ## 下载与选版
 
@@ -16,11 +16,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.2/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.2/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.2/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.2/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.2/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
@@ -34,7 +34,7 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 
 ## 第一班飞机
 
-1. 点「开始」，选上海、深圳或东京，再选一个场址。骰子图标可以随机挑选。
+1. 点「新建游戏」，选上海、深圳或东京，再选一个场址。骰子图标可以随机挑选。
 2. 选模式并点三角形。第一次试建推荐最右侧的紫色魔杖，即创意模式。
 3. 新局从空地开始。选跑道工具，拖出一条短跑道。点带加号的小楼，在跑道下方留出一段距离再点空地。深底白图标表示有额度，白底深色图标表示暂不可用。
 4. 用滑行道把跑道连到航站楼前的灰色机坪，在楼边点加号安装廊桥。露天位可自由选址，需亲手把滑行道拖到机位内。右上角三角形开始运营，缺设施时会提示相应工具。
@@ -72,11 +72,11 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 
 | 设备 | 移动与缩放 | 建造 |
 | --- | --- | --- |
-| 鼠标 | 滚轮以指针为中心缩放，中键拖动平移，数字 0 复位 | 左键点选或拖建，右键取消 |
+| 鼠标 | 空手左键拖动平移，选中工具时用中键或 Shift + 左键拖动，滚轮缩放 | 左键点选或拖建，右键取消 |
 | 触控板 | 双指捏合缩放，支持平移手势，具体取决于驱动和浏览器 | 点击或按住拖动 |
 | 手机、iPad | 双指捏合缩放，双指同向拖动平移，未选工具时单指滑动也可平移 | 单指点选、拖动，建议横屏，竖屏浏览器自动横向展示 |
 
-空格暂停或继续，F 调速，Ctrl+Z 撤销滑行道。建议用支持 WebGL 2 的浏览器。触控板不发送捏合事件时可以用滚轮。浏览器全屏及音频功能受设备限制。
+WASD 沿屏幕方向平移。← 或 ↑ 逆时针旋转，→ 或 ↓ 顺时针旋转。数字 0 复位视角。空格暂停或继续，F 调速，Ctrl+Z 撤销滑行道。建议用支持 WebGL 2 的浏览器。触控板不发送捏合事件时可以用滚轮。浏览器全屏及音频功能受设备限制。
 
 ## 桌面版
 

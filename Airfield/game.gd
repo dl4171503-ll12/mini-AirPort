@@ -63,6 +63,13 @@ var speed=0
 var paused=false
 var sound=true
 var graph={}
+var reach_cache={}
+var dock_cache={}
+
+func invalidate_taxi():
+    reach_cache.clear()
+    dock_cache.clear()
+
 var segments=[]
 var undo=[]
 var draw_path=[]
@@ -205,7 +212,8 @@ func reset():
     zoom_level=1.0
     mirror_id=-1
     mirror_pick=false
-    pan_drag=false
+    pan_drag=0
+    view_angle=0.0
     hubs={}
     hub_kind=0
     rail_nodes=[]
@@ -278,6 +286,7 @@ func reset():
     pier=false
     second=false
     segments=[]
+    invalidate_taxi()
     graph={}
     undo=[]
     planes=[]
@@ -326,7 +335,12 @@ func home():
     set_site(0)
 
 func fresh():
-    if not check:savefile="user://airport_%d.save"%int(Time.get_unix_time_from_system()*1000000)
+    if not check:
+        var stamp=int(Time.get_unix_time_from_system()*1000000)
+        savefile="user://airport_%d.save"%stamp
+        while FileAccess.file_exists(savefile):
+            stamp+=1
+            savefile="user://airport_%d.save"%stamp
     else:savefile="user://verify-only.save"
 
 func map_page(n):
@@ -343,6 +357,7 @@ func begin():
     fresh()
     empty_field()
     screen="play"
+    save_run()
     cue("day")
 
 func power():
@@ -612,6 +627,7 @@ func support_click(p):
         cue("warn")
         return
     if tool=="pad":
+        invalidate_taxi()
         pads.append(p)
         stand_count+=1
     else:
@@ -1046,6 +1062,7 @@ func transfer_delay(k):
     return 8.0 if w.get("mono",false) else 20.0
 
 func refresh_slots():
+    invalidate_taxi()
     mouths.clear()
     custom.clear()
     roots.clear()
@@ -1523,6 +1540,7 @@ func snap(p):
     if flanked:return Vector2(clampf(round(p.x/24)*24,strip_x(0),strip_x(1)),clampf(176+round((p.y-176)/24)*24,176,464))
     return Vector2(clampf(round(p.x/STEP)*STEP,168,1272),clampf(320+round((p.y-320)/STEP)*STEP,320,464))
 func link(a,b):
+    if not reach_cache.is_empty() or not dock_cache.is_empty():invalidate_taxi()
     if not graph.has(a):graph[a]=[]
     if not graph.has(b):graph[b]=[]
     if not b in graph[a]:
@@ -1640,6 +1658,7 @@ func finish_strip(p):
         if edit_strip==axes.size():
             axes.append([])
             cooldown.append(0.0)
+        invalidate_taxi()
         axes[edit_strip]=[sketch[1],sketch[0]] if sketch[2] else [sketch[0],sketch[1]]
         if edit_strip==0:primary=true
         elif edit_strip==1:second=true
@@ -1660,7 +1679,31 @@ func closest_lane(p):
         if best==null or v.distance_squared_to(p)<best.distance_squared_to(p):best=v
     return best
 # Find every physical contact between the pavement and the drawn graph.
+func reachable_stand(g,r):
+    if not reach_cache.has(r):
+        var ab=axis(r)
+        var todo=[]
+        var seen={}
+        for v in graph:
+            if Geometry2D.get_closest_point_to_segment(v,ab[0],ab[1]).distance_squared_to(v)<=900:
+                todo.append(v)
+                seen[v]=true
+        while not todo.is_empty():
+            var v=todo.pop_back()
+            for u in graph[v]:
+                if not seen.has(u):
+                    seen[u]=true
+                    todo.append(u)
+        reach_cache[r]=seen
+    if reach_cache[r].is_empty():return false
+    for v in apron_docks(g):
+        if reach_cache[r].has(v):return true
+    return false
+
 func apron_docks(g):
+    if not dock_cache.has(g):dock_cache[g]=find_docks(g)
+    return dock_cache[g]
+func find_docks(g):
     var docks={}
     if g>=REMOTE:
         var pos=stand_pos(g-REMOTE)
@@ -1800,6 +1843,7 @@ func compact_field():
 func strip_x(r):return (384+672*r) if compact_field() else (168+1104*r)
 
 func restore_grid(lines):
+    invalidate_taxi()
     graph={}
     segments=[]
     for pair in lines:link(pair[0],pair[1])
@@ -1904,7 +1948,7 @@ func linked():
         if candidates.is_empty():candidates=slot_list()
         for g in candidates:
             for r in axes.size():
-                if strip_on(r) and not taxi_route(g,r,false).is_empty():return true
+                if strip_on(r) and reachable_stand(g,r):return true
         return false
     if custom_air():
         for r in axes.size():
@@ -1935,13 +1979,13 @@ func stand_contact(index):
 func remote_free(r=-1):
     for n in stand_count:
         var i=(n+int(spawn_id/4.0))%stand_count
-        if i<parked or gate_busy(REMOTE+i) or stand_contact(i)==null:continue
+        if i<parked or gate_busy(REMOTE+i) or apron_docks(REMOTE+i).is_empty():continue
         var reserved=false
         for a in planes:
             if a.phase=="park" and a.bay==i:reserved=true
             if a.g==REMOTE+i and a.phase=="out" and a.p.distance_to(stand_pos(i))<42:reserved=true
         if reserved:continue
-        if manual_start and r>=0 and taxi_route(REMOTE+i,r,false).is_empty():continue
+        if manual_start and r>=0 and not reachable_stand(REMOTE+i,r):continue
         return REMOTE+i
     return -1
 
@@ -1950,7 +1994,7 @@ func slot_free(size,r=-1):
     var clearance=-1.0
     for g in gates:
         if gates[g]<size or gate_busy(g):continue
-        if manual_start and r>=0 and taxi_route(g,r,false).is_empty():continue
+        if manual_start and r>=0 and not reachable_stand(g,r):continue
         if pick>=0 and not supplemental(pick) and supplemental(g):continue
         if pick>=0 and supplemental(pick) and not supplemental(g):pick=-1
         var dist=1e7
@@ -2062,16 +2106,19 @@ func new_plane(r):
     if mode==3:size=spawn_id%5
     var i=slot_free(size,r)
     if i<0:size=0
-    var rt=route(i,false) if i>=0 else ([ports()[-1]] if not ports().is_empty() else [])
-    if flanked:rt=side_route(i,r,false)
-    if custom_air():rt=custom_route(i if i>=0 else slot_list()[0],r,false)
-    if manual_start and i<0:
-        var candidates=gates.keys()
-        for j in stand_count:candidates.append(REMOTE+j)
-        rt=[]
-        for g in candidates:
-            rt=taxi_route(g,r,false)
-            if not rt.is_empty():break
+    var rt=[]
+    if manual_start:
+        if i>=0:rt=taxi_route(i,r,false)
+        else:
+            var candidates=gates.keys()
+            for j in stand_count:candidates.append(REMOTE+j)
+            for g in candidates:
+                if reachable_stand(g,r):
+                    rt=taxi_route(g,r,false)
+                    break
+    elif custom_air():rt=custom_route(i if i>=0 else slot_list()[0],r,false)
+    elif flanked:rt=side_route(i,r,false)
+    else:rt=route(i,false) if i>=0 else ([ports()[-1]] if not ports().is_empty() else [])
     if rt.is_empty():return false
     spawn_id+=1
     var y=320.0-r*120
@@ -2110,8 +2157,7 @@ func depart(a):
     var runway_id=1 if second and (not primary or cooldown[1]<cooldown[0]) else 0
     if manual_start:runway_id=a.r
     if flanked and primary and second:runway_id=int(a.p.x>720)
-    var rt=side_route(a.g,runway_id,true) if flanked else route(a.g,true)
-    if custom_air():rt=custom_route(a.g,runway_id,true)
+    var rt=custom_route(a.g,runway_id,true) if custom_air() else (side_route(a.g,runway_id,true) if flanked else route(a.g,true))
     if rt.is_empty():return
     rt.reverse()
     rt=taxi_final(a.g,true)+rt
@@ -2156,8 +2202,10 @@ func tick(a,delta):
                 a.dir=lerp_angle(a.dir,PI,delta*7)
                 if a.p==q:a.block+=delta
                 else:a.block=0.0
+                if count!=0 or a.get("retry_at",0.0)>clock:return
+                a.retry_at=clock+.35
                 var free=slot_free(a.size,a.r)
-                if count==0 and free>=0:
+                if free>=0:
                     var path=taxi_route(free,a.r,false,null,a.id) if manual_start else [access_pt(free)]
                     if path.is_empty():return
                     a.g=free
@@ -2257,7 +2305,9 @@ func simulate(delta):
         var departure=false
         for a in planes:
             if a.phase=="out" and a.path.is_empty() and a.r==r:departure=true
-        if not departure and cooldown[r]==0 and pending>0 and new_plane(r):pending-=1
+        if not departure and cooldown[r]==0 and pending>0:
+            if new_plane(r):pending-=1
+            else:cooldown[r]=.35
     block_count=0
     for a in planes.duplicate():
         tick(a,delta)
@@ -2279,7 +2329,6 @@ func save_run():
     if plan in [0,3]:rail_close(false)
     if tool=="geometry":cancel_edit()
     if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
-    if manual_start and not any_strip() and buildings().is_empty() and wings.is_empty() and segments.is_empty() and pads.is_empty() and not hangar and rail_nodes.is_empty() and not true in transit and history==0 and not FileAccess.file_exists(savefile):return
     if check:savefile="user://verify-only.save"
     var f=FileAccess.open(savefile,FileAccess.WRITE)
     if not f:return
@@ -2332,6 +2381,10 @@ func load_run():
     paused=true
 
 func _notification(what):
+    if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+        pan_drag=0
+        fingers.clear()
+        pinching=false
     if what==NOTIFICATION_WM_CLOSE_REQUEST:
         save_run()
 
@@ -2567,6 +2620,7 @@ func activate(key):
                     if not ok:
                         notice("runway","warn")
                         return
+                    invalidate_taxi()
                     axes[0]=[prior_axis[0]-offset,prior_axis[1]+offset]
                 if mode!=3:permits-=1
                 runway+=1
@@ -2585,6 +2639,7 @@ func remove_road():
     var original=segments.duplicate()
     var old_graph=graph
     var old=segments.slice(0,item[0])
+    invalidate_taxi()
     graph={}
     segments=[]
     if mode in [1,2]:stock+=item[1]
@@ -2640,6 +2695,7 @@ func erase_at(p,preview):
             if preview:
                 line(ab[0],ab[1],Color(CORAL,.62),44)
                 return
+            invalidate_taxi()
             axes[r]=[]
             if r==0:primary=false
             elif r==1:second=false
@@ -2706,6 +2762,7 @@ func erase_at(p,preview):
         var keep=segments.duplicate()
         keep.erase(target)
         segments=[]
+        invalidate_taxi()
         graph={}
         undo=[]
         for e in keep:link(e[0],e[1])
@@ -2734,6 +2791,7 @@ func erase_at(p,preview):
                     var left=[]
                     for k in stand_count:
                         if k!=i-1:left.append(stand_pos(k))
+                    invalidate_taxi()
                     pads=left
                     stand_count-=1
                     parked=mini(parked,stand_count)
@@ -2788,7 +2846,7 @@ func press(p):
     if tool=="pier":
         pier_origin=p
         return
-    if tool not in ["layout","pier","strip","erase","pad","depot"] and road_press(p):return
+    if tool=="" and road_press(p):return
     if tool=="strip":
         runway_drag(p)
         return
@@ -2802,23 +2860,9 @@ func press(p):
     if tool=='erase':
         unbuild(p)
         return
-    for k in custom:
-        if p.distance_to(custom[k])<19:
-            place_gate(k)
-            return
-    if designs.is_empty() and extras.is_empty() and wings.is_empty() and terminal>0 and p.y>=548 and p.y<=611 and absf(p.x-720-shift)<=72*terminal and paused and (mode!=1 or clock==0) and (mode==3 or planes.is_empty()) and not pier:
-        dragging_hall=true
+    if tool=="":
+        pan_drag=MOUSE_BUTTON_LEFT
         return
-    if tool=="bridge" or tool=="erase" or (p.y>=472 and p.y<=553):
-        for i in slot_list():
-            if p.distance_to(slot_pos(i)+Vector2(0,10))<39:
-                if tool=="erase" and gates.has(i) and not gate_busy(i) and mode!=1 and gates.size()>1:
-                    gates.erase(i)
-                    bridges+=1
-                    cue("undo")
-                elif tool!="erase":
-                    place_gate(i)
-                return
     if tool=="taxi":
         drag=true
         drag_from=snap(p)
@@ -2830,7 +2874,10 @@ const MID=Vector2(720,450)
 var eye=MID
 var zoom_level=1.0
 var painting=false
-var pan_drag=false
+var pan_drag=0
+var view_angle=0.0
+var grid_tile:ImageTexture
+var idle_secs=0.0
 var pointer=Vector2.ZERO
 var fingers={}
 var pinching=false
@@ -2846,7 +2893,7 @@ func editable():
 
 func camera():
     if not editable():return Transform2D.IDENTITY
-    return Transform2D(0,Vector2.ONE*zoom_level,0,MID-eye*zoom_level)
+    return Transform2D(view_angle,Vector2.ONE*zoom_level,0,MID-eye.rotated(view_angle)*zoom_level)
 
 func world_pos(p):
     return camera().affine_inverse()*p
@@ -2861,9 +2908,29 @@ func move_view(p,ratio=1.0,delta=Vector2.ZERO):
     if not editable():return
     var anchor=world_pos(p-delta)
     zoom_level=clampf(zoom_level*ratio,.5,3.8)
-    var half=MID/zoom_level
-    eye=(anchor-(p-MID)/zoom_level).clamp(WORLD.position+half,WORLD.end-half)
-    hover=world_pos(p)
+    eye=anchor-(p-MID).rotated(-view_angle)/zoom_level
+    update_camera()
+
+func update_camera():
+    var cs=absf(cos(view_angle))
+    var sn=absf(sin(view_angle))
+    var margin=(MID*cs+Vector2(MID.y,MID.x)*sn)/zoom_level
+    margin=margin.min(WORLD.size*.4)
+    eye=eye.clamp(WORLD.position+margin,WORLD.end-margin)
+    hover=world_pos(pointer)
+    if not sketch.is_empty():sketch[1]=hover
+    if drag:draw_path=subdivide(drag_from,snap(hover))
+    queue_redraw()
+
+func keyboard_view(delta):
+    if not editable() or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_ALT):return
+    var vector=Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
+    var turn=int(Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_UP))
+    if vector==Vector2.ZERO and turn==0:return
+    var dt=minf(delta,.08)
+    view_angle=wrapf(view_angle+turn*dt*PI*.5,-PI,PI)
+    eye+=vector.normalized().rotated(-view_angle)*dt*680/zoom_level
+    update_camera()
 
 func ground(p):
     if not WORLD.has_point(p):return false
@@ -2932,6 +2999,9 @@ func handle_view(e):
     if e is InputEventScreenTouch or e is InputEventScreenDrag:
         touch_input(e)
         return true
+    if e is InputEventMouseButton and not e.pressed and pan_drag==e.button_index:
+        pan_drag=0
+        return true
     if not editable():return false
     if e is InputEventMagnifyGesture:
         move_view(e.position,e.factor)
@@ -2940,24 +3010,27 @@ func handle_view(e):
         move_view(e.position,exp(-e.delta.y*.09) if e.ctrl_pressed else 1,Vector2.ZERO if e.ctrl_pressed else -e.delta*26)
         return true
     if e is InputEventMouseButton:
-        if e.button_index==MOUSE_BUTTON_MIDDLE:
-            pan_drag=e.pressed
+        if e.button_index==MOUSE_BUTTON_MIDDLE or (e.button_index==MOUSE_BUTTON_LEFT and e.shift_pressed and e.pressed):
+            if e.pressed:pan_drag=e.button_index
             return true
         if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
             move_view(e.position,pow(1.15,(1 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -1)*maxf(.15,e.factor)))
             return true
-    if e is InputEventMouseMotion and pan_drag:
+    if e is InputEventMouseMotion and pan_drag!=0:
         move_view(e.position,1,e.relative)
         return true
     if e is InputEventKey and e.pressed and e.keycode==KEY_0:
         eye=MID
         zoom_level=1
+        view_angle=0.0
+        update_camera()
         return true
     return false
 
 func _input(event):
-    if handle_view(event):return
     if event is InputEventMouse:pointer=event.position
+    queue_redraw()
+    if handle_view(event):return
     if event is InputEventKey and event.pressed and not event.echo:
         if event.keycode==KEY_ESCAPE:
             sketch=[]
@@ -3024,6 +3097,7 @@ func _input(event):
 
 func _process(delta):
     t+=delta
+    keyboard_view(delta)
     if hold_id!="":
         hold_time+=delta
         if hold_time>=.37 and not bending:
@@ -3031,6 +3105,7 @@ func _process(delta):
             previous_pause=paused
             paused=true
             cue("link")
+    var had_flash=flash_timer>0
     flash_timer-=delta
     if screen=="play" and not paused:
         var left=minf(delta,0.12)*SPEED[speed]
@@ -3043,6 +3118,10 @@ func _process(delta):
             save_run()
             last_save=0
     hum.volume_db=-80 if not sound or check else (-29 if screen=="play" and not paused else -42)
+    if screen=="play" and paused and not check and not had_flash and hold_id=="" and plan<0:
+        idle_secs+=delta
+        if idle_secs<.125:return
+        idle_secs=0.0
     queue_redraw()
 
 func disk(p,r,c):draw_circle(p,r,c,true,-1,true)
@@ -3555,7 +3634,7 @@ func apron_draw():
     elif original_count>0:box(start,463,104 if pier else 164,62+(int((original_count-1)/2) if pier else int((original_count-1)/3))*63,9,Color("c9ceca"))
     for i in stand_count:
         var q=stand_pos(i)
-        if tool in ["pad","taxi"] and stand_contact(i)==null:icon("taxi",q-Vector2(0,41),CORAL,.65)
+        if tool in ["pad","taxi"] and apron_docks(REMOTE+i).is_empty():icon("taxi",q-Vector2(0,41),CORAL,.65)
         stroke([q+Vector2(-22,-20),q+Vector2(-22,22),q+Vector2(22,22),q+Vector2(22,-20)],LIGHT,2)
         if i<parked:aircraft(q,PI/2,0.81,LIGHT)
         else:line(q+Vector2(0,-18),q+Vector2(0,7),HONEY,2)
@@ -3958,11 +4037,16 @@ func field():
     apron_surface()
     road_network()
     if tool=="taxi" and screen=="play":
-        var start=snap(world_pos(Vector2.ZERO))
-        var stop=snap(world_pos(MID*2))
-        var stride=48 if zoom_level<.8 else 24
-        for x in range(int(start.x),int(stop.x)+1,stride):
-            for y in range(int(start.y),int(stop.y)+1,stride):disk(Vector2(x,y),1.35,Color(0.27,0.4,0.48,0.24))
+        if grid_tile==null:
+            var bitmap=Image.create(24,24,false,Image.FORMAT_RGBA8)
+            bitmap.fill(Color.TRANSPARENT)
+            for x in range(10,14):
+                for y in range(10,14):
+                    var alpha=clampf(1.9-Vector2(x-11.5,y-11.5).length(),0,1)
+                    bitmap.set_pixel(x,y,Color(.27,.4,.48,.24*alpha))
+            grid_tile=ImageTexture.create_from_image(bitmap)
+            texture_repeat=CanvasItem.TEXTURE_REPEAT_ENABLED
+        draw_texture_rect(grid_tile,Rect2(-732,-460,2904,1824),true)
     if second and not flanked and not custom_air() and tool!="strip":
         runway_draw(200)
     for e in segments:
@@ -4099,7 +4183,9 @@ func hud():
     if tool in ["pad","depot"]:
         var q=hover.snapped(Vector2(6,6))
         var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
-        draw_rect(camera()*Rect2(q-size/2,size),SKY if support_ok(q) else CORAL,false,3)
+        view_matrix(camera())
+        draw_rect(Rect2(q-size/2,size),SKY if support_ok(q) else CORAL,false,3/zoom_level)
+        view_pose(Vector2.ZERO)
     if tool=="runway":
         button(Vector2(758,752),"extend",29,false,"",runway>=2)
         button(Vector2(836,752),"parallel",29)
@@ -4195,8 +4281,8 @@ func menu():
     aircraft(pos,0,3.2,INK,false)
     box(652,pos.y-4,19,8,3,CORAL)
     label(Vector2(720,379),["迷 你 机 场","Mini Airport"][lang],60)
-    if saved:choice(520,["继续","Continue"][lang],"resume",true)
-    choice(599 if saved else 520,["开始","Start"][lang],"new",not saved)
+    choice(520,["新建游戏","New game"][lang],"new",true)
+    if saved:choice(599,["继续存档","Continue"][lang],"resume")
     choice(678 if saved else 600,["设置","Settings"][lang],"settings")
     button(Vector2(70,828),"lesson",30)
     if not OS.has_feature("web"):button(Vector2(1368,828),"exit",30)
@@ -4372,7 +4458,7 @@ func test_run():
     await get_tree().process_frame
     await shot("home")
     if saved:
-        press(Vector2(720,520))
+        press(Vector2(720,599))
         print("CONTINUE ",screen," ",history)
         assert(screen=="play")
         home()
@@ -4381,7 +4467,7 @@ func test_run():
     await shot("settings")
     press(Vector2(62,62))
     await shot("return_menu")
-    press(Vector2(720,599 if saved else 520))
+    press(Vector2(720,520))
     await shot("choose")
     press(Vector2(1350,817))
     assert(screen=="modes")
@@ -4393,6 +4479,19 @@ func test_run():
     assert(screen=="play")
     assert(mode==3 and history==0)
     assert(not primary and buildings().is_empty() and stand_count==0)
+    load_run()
+    assert(not any_strip() and buildings().is_empty() and segments.is_empty() and pads.is_empty())
+    test_drag(MID,MID+Vector2(120,54))
+    assert(eye.distance_to(MID-Vector2(120,54))<.1 and pan_drag==0)
+    view_angle=PI*.5
+    var camera_probe=Vector2(660,456)
+    var pixel=camera()*camera_probe
+    move_view(pixel,1.5)
+    assert(world_pos(pixel).distance_to(camera_probe)<.1)
+    activate("apron")
+    test_click(pixel)
+    assert(pads.size()==1 and pads[0].distance_to(camera_probe)<.1)
+    print("CAMERA AND EMPTY SAVE OK")
     home()
     var prior_file=savefile
     activate("lesson")

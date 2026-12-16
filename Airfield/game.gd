@@ -49,6 +49,11 @@ var carried=[0,0,0,0]
 var hangar=false
 var stored=0
 var parked=0
+var fleet=[]
+var idle_bays={}
+var outbound=0
+var dispatch_at=0.0
+var flown=0
 var stand_count=0
 var bridges=10
 var stock=50
@@ -282,6 +287,11 @@ func reset():
     carried=[0,0,0,0]
     hangar=false
     parked=0
+    fleet=[]
+    idle_bays={}
+    outbound=0
+    dispatch_at=0.0
+    flown=0
     stored=0
     stand_count=0
     gates={}
@@ -2217,8 +2227,8 @@ func stand_contact(index):
 func remote_free(r=-1):
     for n in stand_count:
         var i=(n+int(spawn_id/4.0))%stand_count
-        if i<parked or gate_busy(REMOTE+i) or apron_docks(REMOTE+i).is_empty():continue
-        var reserved=false
+        if idle_bays.has(i) or gate_busy(REMOTE+i) or apron_docks(REMOTE+i).is_empty():continue
+        var reserved=fleet.any(func(u):return u.bay==i and u.away and u.due<=clock+12)
         for a in planes:
             if a.phase=="park" and a.bay==i:reserved=true
             if a.g==REMOTE+i and a.phase=="out" and a.p.distance_to(stand_pos(i))<42:reserved=true
@@ -2307,24 +2317,127 @@ func spur(index):
     if start==null:return []
     return [start,depot if index<0 else stand_pos(index)]
 
+# Aircraft keep their home bay and tail number across outbound and inbound legs.
+
+func refresh_fleet():
+    stored=0
+    parked=0
+    idle_bays={}
+    for unit in fleet:
+        if unit.away:continue
+        if unit.bay<0:stored+=1
+        else:
+            idle_bays[unit.bay]=unit.size
+            parked+=1
+    base_dirty=true
+
+func restore_fleet(data):
+    if not data.has("fleet"):
+        for n in mini(stand_count,parked):
+            fleet.append({"tail":-1-n,"bay":n,"size":0,"away":false,"due":clock+6})
+        if hangar:
+            for n in mini(3,stored):
+                fleet.append({"tail":-1-stand_count-n,"bay":-1,"size":0,"away":false,"due":clock+6})
+    refresh_fleet()
+
+func bay_reserved(index,ignore=null):
+    var count=0
+    for unit in fleet:
+        if unit.bay==index:count+=1
+    for a in planes:
+        if a==ignore:continue
+        if a.get("home_bay",a.get("bay",-2))==index:count+=1
+        elif index>=0 and a.g==REMOTE+index and a.phase not in ["out","fly"]:return true
+    return count>=(3 if index<0 else 1)
+
+func ground_leg(g,bay):
+    var start=stand_contact(bay)
+    if start==null:return []
+    var ends=apron_docks(g) if manual_start else {access_pt(g):0}
+    if ends.is_empty():return []
+    var queue=[start]
+    var prev={start:start}
+    var k=0
+    while k<queue.size():
+        var v=queue[k]
+        k+=1
+        if ends.has(v):
+            var result=[v]
+            while v!=start:
+                v=prev[v]
+                result.append(v)
+            result.append(depot if bay<0 else stand_pos(bay))
+            return result
+        for u in graph[v]:
+            if not prev.has(u):
+                prev[u]=v
+                queue.append(u)
+    return []
+
 func park_route(a):
-    var reserved=stored
-    var apron_next=parked
-    for other in planes:
-        if other.phase=="park":
-            if other.get("bay",-1)<0:reserved+=1
-            else:apron_next+=1
-    var dest=-1 if hangar and reserved<3 and stand_contact(-1)!=null else apron_next
-    if dest>=0 and dest+1>=stand_count:return false
-    if dest>=stand_count or (dest>=0 and gate_busy(REMOTE+dest)):return false
-    var path=spur(dest)
-    if path.is_empty():return false
-    var rail=path_to(access_pt(a.g),path[0])
-    if rail.is_empty():return false
-    a.phase="park"
-    a.bay=dest
-    a.path=gate_path(a.g,true)+rail+path.slice(1)
-    return true
+    var choices=[]
+    if a.has("home_bay"):choices.append(a.home_bay)
+    if a.g>=REMOTE:choices.append(a.g-REMOTE)
+    if hangar:choices.append(-1)
+    for i in stand_count:choices.append(i)
+    for dest in choices:
+        if dest>=stand_count or (dest<0 and not hangar) or bay_reserved(dest,a):continue
+        var path=[]
+        if dest<0 or a.g!=REMOTE+dest:
+            path=ground_leg(a.g,dest)
+            if path.is_empty():continue
+            path=taxi_final(a.g,true)+path
+        a.phase="park"
+        a.bay=dest
+        a.home_bay=dest
+        a.path=path
+        return true
+    return false
+
+func send_fleet():
+    for unit in fleet:
+        if unit.away or unit.due>clock:continue
+        var bay=unit.bay
+        if bay<0 and not hangar:continue
+        var candidates=[]
+        if bay>=0:candidates.append(REMOTE+bay)
+        else:
+            for g in gates:
+                if gates[g]>=unit.size and not gate_busy(g):candidates.append(g)
+            var remote=remote_free()
+            if remote>=0:candidates.append(remote)
+        for g in candidates:
+            if gate_busy(g):continue
+            var path=[]
+            if bay<0:
+                path=ground_leg(g,-1)
+                if path.is_empty():continue
+                path.reverse()
+                path+=taxi_final(g)+[slot_pos(g)]
+            for r in axes.size():
+                if not strip_on(r):continue
+                if manual_start and not reachable_stand(g,r):continue
+                if not manual_start and not custom_air() and not flanked and route(g,true).is_empty():continue
+                var seats=mini(outbound,CAPS[unit.size])
+                outbound-=seats
+                spawn_id+=1
+                planes.append({"id":spawn_id,"tail":unit.tail,"home_bay":bay,"service":true,
+                    "p":depot if bay<0 else stand_pos(bay),"phase":"collect","g":g,"r":r,"dir":-PI/2,
+                    "size":unit.size,"passengers":seats,"path":path,"rt":[],"remain":0.0,"block":0.0,"done":true})
+                fleet.erase(unit)
+                refresh_fleet()
+                cue("wheel")
+                return true
+    return false
+
+func returning_flight(r):
+    for unit in fleet:
+        if not unit.away or unit.due>clock:continue
+        if new_plane(r,unit):
+            pending=maxi(0,pending-1)
+            fleet.erase(unit)
+            return true
+    return false
 
 func backlog():
     var total=0
@@ -2332,10 +2445,10 @@ func backlog():
         if a.g<0:total+=1
     return total
 
-func new_plane(r):
+func new_plane(r,unit=null):
     for b in planes:
         if b.r==r and b.phase in ["land","fly"]:return false
-    if backlog()>=4 and slot_free(0,r)<0:return false
+    if unit==null and backlog()>=4 and slot_free(0,r)<0:return false
     var mx=0
     for g in gates:
         if not gate_busy(g):mx=maxi(mx,gates[g])
@@ -2343,6 +2456,15 @@ func new_plane(r):
     if spawn_id%4==3:size=0
     if mode==3:size=spawn_id%5
     var i=slot_free(size,r)
+    if unit!=null:
+        size=unit.size
+        if unit.bay>=0:
+            i=REMOTE+unit.bay
+            if gate_busy(i) or (manual_start and not reachable_stand(i,r)):return false
+        else:
+            i=slot_free(size,r)
+            if i<0:return false
+    if i<0 and gates.is_empty() and manual_start:return false
     if i<0:size=0
     var rt=[]
     if manual_start:
@@ -2369,6 +2491,9 @@ func new_plane(r):
         var dir1=(ab[1]-ab[0]).normalized()
         planes[-1].p=ab[0]-dir1*96
         planes[-1].dir=dir1.angle()
+    if unit!=null:
+        planes[-1].tail=unit.tail
+        planes[-1].home_bay=unit.bay
     cooldown[r]=6.0
     cue("jet",1.0-0.04*size)
     return true
@@ -2378,9 +2503,9 @@ func move_to(a,delta,velocity):
     var target=a.path.front()
     var p=a.p
     var next=p.move_toward(target,velocity*delta)
-    if a.phase in ["in","out","park"]:
+    if a.phase in ["in","out","park","collect"]:
         for b in planes:
-            if b.id==a.id or b.phase in ["load","wait","unload","fly","land","lineup","queue"]:continue
+            if b.id==a.id or b.phase in ["load","wait","unload","shuttle","hold_exit","fly","land","lineup","queue"]:continue
             if next.distance_to(b.p)<32+2*(a.size+b.size) and next.distance_to(b.p)<p.distance_to(b.p) and a.id>b.id:
                 a.block+=delta
                 if a.block>=.5 and int(a.block*2)!=int((a.block-delta)*2):divert(a)
@@ -2396,7 +2521,17 @@ func depart(a):
     if manual_start:runway_id=a.r
     if flanked and primary and second:runway_id=int(a.p.x>720)
     var rt=custom_route(a.g,runway_id,true) if custom_air() else (side_route(a.g,runway_id,true) if flanked else route(a.g,true))
-    if rt.is_empty():return
+    if rt.is_empty() and manual_start:
+        for r in axes.size():
+            if not strip_on(r) or r==runway_id:continue
+            rt=taxi_route(a.g,r,true)
+            if not rt.is_empty():
+                runway_id=r
+                break
+    if rt.is_empty():
+        a.phase="hold_exit"
+        a.remain=1.0
+        return
     rt.reverse()
     rt=taxi_final(a.g,true)+rt
     a.path=rt
@@ -2456,6 +2591,14 @@ func tick(a,delta):
                 a.dir=(roots[a.g]-slot_pos(a.g)).angle() if roots.has(a.g) else PI*0.5
                 a.remain=TIMES[a.size]
                 cue("unload")
+        "hold_exit":
+            a.remain-=delta
+            if a.remain<=0:depart(a)
+        "collect":
+            if move_to(a,delta,55):
+                a.phase="wait"
+                a.remain=10+transfer_delay(a.g)
+                a.travel=a.remain
         "unload","shuttle","wait","load":
             a.remain=maxf(0,a.remain-delta)
             if a.remain>0:return
@@ -2469,7 +2612,7 @@ func tick(a,delta):
                 pax+=a.passengers
                 cue("ping",0.85)
                 distribute(a.passengers)
-                if a.g<REMOTE and a.id%7==0 and park_route(a):return
+                if (a.has("tail") or a.id%7==0 or (manual_start and a.g>=REMOTE)) and park_route(a):return
                 if a.id%3==0:
                     depart(a)
                 else:
@@ -2482,12 +2625,13 @@ func tick(a,delta):
             else:depart(a)
         "park":
             if move_to(a,delta,55):
-                if a.get("bay",-1)==-1 and hangar and stored<3:stored+=1
-                elif a.get("bay",-1)>=0 and parked<stand_count:parked+=1
-                else:
+                var bay=a.get("bay",-1)
+                if (bay<0 and not hangar) or bay>=stand_count:
                     depart(a)
                     return
+                fleet.append({"tail":a.get("tail",a.id),"bay":bay,"size":a.size,"away":false,"due":clock+8})
                 planes.erase(a)
+                refresh_fleet()
         "out":
             if move_to(a,delta,70):
                 if cooldown[a.r]>0 or (not custom_air() and not flanked and a.r==1 and cooldown[0]>0):
@@ -2513,6 +2657,9 @@ func tick(a,delta):
         "fly":
             if move_to(a,delta,203):
                 reward()
+                if a.get("service",false):
+                    flown+=a.passengers
+                    fleet.append({"tail":a.tail,"bay":a.home_bay,"size":a.size,"away":true,"due":clock+60})
                 planes.erase(a)
 
 func simulate(delta):
@@ -2525,16 +2672,19 @@ func simulate(delta):
         days+=1
         daily=0
         if mode in [1,2]:stock+=12
-        if parked>0:parked-=1
         notice("sun","day")
     demand-=delta
     if demand<=0:
         pending=mini(80,pending+1)
+        outbound=mini(1800,outbound+int(CAPS[mini(4,runway*2)]*(.65+.01*(spawn_id*13%31))))
         var gap=maxf(4.8,46.0-pow(days+1,0.9)*6.0-clock/160.0)
         if mode==1:gap*=0.61+0.42*sin(spawn_id*1.7)
         if mode==2:gap*=2.5
         if mode==0 and spawn_id%4==0:gap*=0.64
         demand=gap
+    if outbound>0 and not fleet.is_empty() and clock>=dispatch_at:
+        dispatch_at=clock+1.0
+        send_fleet()
     var start_r=spawn_id%axes.size()
     for offset in axes.size():
         var r=(start_r+offset)%axes.size()
@@ -2543,9 +2693,11 @@ func simulate(delta):
         var departure=false
         for a in planes:
             if a.phase=="out" and a.path.is_empty() and a.r==r:departure=true
-        if not departure and cooldown[r]==0 and pending>0:
-            if new_plane(r):pending-=1
-            else:cooldown[r]=.35
+        if not departure and cooldown[r]==0:
+            if returning_flight(r):continue
+            if pending>0:
+                if new_plane(r):pending-=1
+                else:cooldown[r]=.35
     block_count=0
     for a in planes.duplicate():
         tick(a,delta)
@@ -2563,7 +2715,7 @@ func simulate(delta):
         paused=true
         cue("warn")
 
-const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
+const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked fleet outbound dispatch_at flown stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
 var vault=null
 var versions=[]
 var revision_page=false
@@ -2696,6 +2848,7 @@ func load_run(recovered={}):
     for key in SAVE_KEYS.split(" "):
         if data.has(key):set(key,data[key])
     while cooldown.size()<axes.size():cooldown.append(0.0)
+    restore_fleet(data)
     if savefile.ends_with("airport_v3.save"):fresh()
     set_site(site)
     refresh_slots()
@@ -3160,18 +3313,24 @@ func erase_at(p,preview):
                 return
             match i:
                 0:
+                    if planes.any(func(a):return a.get("home_bay",a.get("bay",-2))==-1):return
+                    fleet=fleet.filter(func(u):return u.bay>=0)
+                    refresh_fleet()
                     hangar=false
                     stored=0
                 _:
                     for flight in planes:
-                        if flight.g>=REMOTE or flight.phase=="park":return
+                        if flight.g>=REMOTE or flight.phase=="park" or flight.get("home_bay",-1)>=0:return
                     var left=[]
                     for k in stand_count:
                         if k!=i-1:left.append(stand_pos(k))
                     invalidate_taxi()
                     pads=left
                     stand_count-=1
-                    parked=mini(parked,stand_count)
+                    for unit in fleet.duplicate():
+                        if unit.bay==i-1:fleet.erase(unit)
+                        elif unit.bay>i-1:unit.bay-=1
+                    refresh_fleet()
             paused=true
             for a in planes.duplicate():
                 if (a.g>=0 and a.g<REMOTE and not gates.has(a.g)) or not strip_on(a.r):planes.erase(a)
@@ -4065,7 +4224,7 @@ func apron_draw():
         var q=stand_pos(i)
         if tool in ["pad","taxi"] and apron_docks(REMOTE+i).is_empty():icon("taxi",q-Vector2(0,41),CORAL,.65)
         stroke([q+Vector2(-22,-20),q+Vector2(-22,22),q+Vector2(22,22),q+Vector2(22,-20)],LIGHT,2)
-        if i<parked:aircraft(q,PI/2,0.81,LIGHT)
+        if idle_bays.has(i):aircraft(q,PI/2,.74+.13*idle_bays[i],LIGHT)
         else:line(q+Vector2(0,-18),q+Vector2(0,7),HONEY,2)
     if hangar:
         view_pose(depot-Vector2(1203,664))
@@ -4605,6 +4764,10 @@ func field():
         if radial.has(a.g):scale*=.56+.44*clampf((q.distance_to(slot_pos(a.g))-14)/90,0,1)
         if a.phase=="fly":scale+=clampf((q.x-800)/1250,0,0.52)
         aircraft(q,a.dir,scale,LIGHT,not economy or zoom_level>=1.2)
+        if a.phase=="wait" and a.get("service",false) and a.g>=REMOTE and a.remain>10:
+            var hall=nearest_hall(q)
+            if not hall.is_empty():icon("shuttle",pivot(hall).lerp(q,clampf(1-(a.remain-10)/20,0,1)),HONEY,.65)
+        if a.phase=="hold_exit":icon("taxi",q-Vector2(0,36),CORAL,.75)
         if a.phase=="shuttle":
             var destination=nearest_hall(q)
             var ratio=clampf(1-a.remain/a.get("travel",20.0),0,1)
@@ -4613,7 +4776,7 @@ func field():
             ring(q,26,LIGHT,2.5)
             ring(q,26,HONEY,3.5,maxf(.005,ratio))
         if a.phase in ["unload","load","wait"]:
-            var tt=TIMES[a.size] if a.phase=="unload" else (10 if a.phase=="wait" else [5,7,9,12,15][a.size])
+            var tt=TIMES[a.size] if a.phase=="unload" else (a.get("travel",10) if a.phase=="wait" and a.get("service",false) else (10 if a.phase=="wait" else [5,7,9,12,15][a.size]))
             ring(q,26+3*a.size,LIGHT,2.5)
             ring(q,26+3*a.size,SKY if a.phase=="unload" else HONEY,3.5,maxf(0.005,1.0-a.remain/tt))
             if a.phase!="wait" and (not economy or zoom_level>=1.0):
@@ -5178,7 +5341,10 @@ func test_run():
                 cooldown[r]=maxf(0,cooldown[r]-.05)
                 tick(aircraft1,.05)
             print("RUNWAY ",mode," ",r," ",aircraft1.phase," ",pax-before)
-            assert(planes.is_empty() and pax>before)
+            assert(planes.is_empty() and pax>before and parked==1)
+            assert(fleet[0].bay==0 and fleet[0].tail==aircraft1.id)
+            fleet.clear()
+            refresh_fleet()
         if mode==0:
             place_gate(slot_list()[0])
             assert(commit(subdivide(Vector2(720,320),Vector2(720,464))))
@@ -5232,6 +5398,80 @@ func test_run():
     load_run()
     assert(straight_taxi and extras[0].p==Vector2(882,642))
     print("LINE MODES AND MANUAL SAVE OK")
+    for depot_test in [false,true]:
+        mode=0
+        begin()
+        layout_click(Vector2(720,570))
+        activate("strip")
+        runway_drag(Vector2(360,320))
+        finish_strip(Vector2(1080,320))
+        if depot_test:
+            place_gate(slot_list()[0])
+            hangar=true
+            depot=Vector2(940,426)
+            assert(commit(subdivide(Vector2(720,392),Vector2(936,392))))
+            assert(commit(subdivide(Vector2(720,320),Vector2(720,464))))
+        else:
+            activate("apron")
+            support_click(Vector2(900,504))
+            assert(commit(subdivide(Vector2(912,320),Vector2(912,488))))
+        spawn_id=6
+        assert(new_plane(0))
+        paused=false
+        demand=2000.0
+        pending=0
+        for k in 1800:
+            simulate(.05)
+            if fleet.size()==1:break
+        assert(fleet.size()==1 and fleet[0].tail==7 and stored+parked==1)
+        assert(stored==int(depot_test))
+        day=719
+        for k in 220:simulate(.05)
+        assert(fleet.size()==1 and planes.is_empty())
+        outbound=38
+        for k in 1600:
+            simulate(.05)
+            if flown>0:break
+        print("FLEET OUT ",depot_test," ",flown," ",fleet)
+        assert(flown==38 and outbound==0 and fleet[0].away and stored+parked==0)
+        save_run()
+        load_run()
+        assert(flown==38 and fleet[0].away and fleet[0].tail==7)
+        paused=false
+        for k in 3200:
+            simulate(.05)
+            if stored+parked>0:break
+        print("FLEET BACK ",depot_test," ",history," ",fleet)
+        assert(history==3 and fleet.size()==1 and not fleet[0].away and fleet[0].tail==7 and stored==int(depot_test))
+        assert(planes.is_empty() and parked+stored==1)
+        if not depot_test:
+            demand=.05
+            for z in 9000:simulate(.05)
+            print("LIVE APRON ",flown," ",history," ",fleet," ",backlog())
+            assert(flown>38 and history>=7 and not lose and backlog()==0)
+            planes=[]
+            parked=1
+        if depot_test:
+            var stranded={"id":12,"g":slot_list()[0],"r":0,"phase":"unload","size":0,"remain":0.0,"passengers":37,"path":[],"p":slot_pos(slot_list()[0]),"dir":0.0,"block":0.0}
+            var saved_edges=segments.duplicate(true)
+            var prior_pax=pax
+            segments=[]
+            rebuild_junctions()
+            for j in 6:tick(stranded,1)
+            assert(stranded.phase=="hold_exit" and pax==prior_pax+37)
+            segments=saved_edges
+            rebuild_junctions()
+            tick(stranded,1.1)
+            assert(stranded.phase=="out" and pax==prior_pax+37)
+            print("EXIT RETRY OK")
+            stored=3
+            fleet=[]
+            restore_fleet({})
+            assert(fleet.size()==3 and bay_reserved(-1))
+        else:
+            fleet=[]
+            restore_fleet({})
+            assert(fleet.size()==1 and bay_reserved(0))
     print("MOVE AND CROSSING OK")
     print("GUIDE AND FOUR STARTS OK")
     mode=0
@@ -5363,12 +5603,12 @@ func test_run():
                 saw=true
                 await shot("taxi_in")
     print("STORAGE ",stored," spur ",saw," TRANSFERS ",carried)
-    assert(saw and stored==1 and carried.min()>0)
+    assert(saw and (stored>0 or flown>0 or planes.any(func(a):return a.get("service",false))) and carried.min()>0)
     activate("transit")
     await shot("links")
     save_run()
     load_run()
-    assert(stored==1 and carried.min()>0 and not transit.has(false))
+    assert((stored>0 or flown>0 or planes.any(func(a):return a.get("service",false))) and carried.min()>0 and not transit.has(false))
     legacy_fixture()
     history=3000
     for e in [[432,320,432,392],[432,392,960,392],[960,320,960,392]]:
@@ -5380,7 +5620,7 @@ func test_run():
     legacy_ready_fixture()
     for step in 1800:simulate(.05)
     print("CUSTOM ",feeder()," stored ",stored)
-    assert(stored==1)
+    assert(stored>0 or flown>0 or planes.any(func(a):return a.get("service",false)))
     mode=3
     set_site(0)
     legacy_fixture()

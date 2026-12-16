@@ -25,10 +25,10 @@ def pack(local=False):
     html=(web/'game.html').read_text(encoding='utf8')
     html=html.replace('src="game.png"','src="data:image/png;base64,'+encode((web/'game.apple-touch-icon.png').read_bytes())+'"')
     html=html.replace('href="game.icon.png"', 'href="data:image/png;base64,'+encode((web/'game.apple-touch-icon.png').read_bytes())+'"').replace('href="game.apple-touch-icon.png"','href="data:image/png;base64,'+encode((web/'game.apple-touch-icon.png').read_bytes())+'"')
-    loader=Path('tools/stream.js').read_text(encoding='utf8')
+    loader=Path('database/vault.js').read_text(encoding='utf8')+'\n'+Path('tools/stream.js').read_text(encoding='utf8')
     loader=loader.replace('/*HASHES*/',json.dumps(loader_hashes)).replace('/*MANIFEST*/',json.dumps(files)).replace('/*BUNDLE*/',json.dumps(data))
     html=html.replace('<script src="game.js"></script>', '<script>'+loader+'</script>').replace('const GODOT_CONFIG =','async function launchGame(){\nconst GODOT_CONFIG =')
-    html=html.replace('}());','}());\n}\nprepareGame().then(launchGame).catch(showProblem);')
+    html=html.replace('}());','}());\n}\nPromise.all([prepareGame(),MiniAirportVault.ready]).then(launchGame).catch(showProblem);')
     html=html.replace('console.error(err);','console.error(err);showProblem(err);')
     html=html.replace('statusOverlay.remove();','document.querySelector("#boot")?.remove();statusOverlay.remove();')
     return html

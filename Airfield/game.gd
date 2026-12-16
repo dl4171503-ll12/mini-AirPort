@@ -33,6 +33,7 @@ var primary=false
 var runway=0
 var second=false
 var shift=0.0
+var shift_y=0.0
 var dragging_hall=false
 var airport_orientation=0
 var terminal=0
@@ -126,6 +127,8 @@ var cfg=ConfigFile.new()
 var theme=0
 var clock_badge=0.0
 var drag_from=Vector2.ZERO
+var taxi_samples=[]
+var lane_cells={}
 var taxi_target=[]
 var home_plane=0.0
 var last_save=0.0
@@ -143,6 +146,9 @@ func _ready():
         res=cfg.get_value("ui","size",1)
         window(cfg.get_value("ui","full",false))
     setup_audio()
+    if not check:
+        if OS.has_feature("web"):vault=JavaScriptBridge.get_interface("MiniAirportVault")
+        restore_database()
     get_viewport().size_changed.connect(fit_window)
     fit_window()
     home()
@@ -261,6 +267,7 @@ func reset():
     runway=0
     terminal=0
     shift=0.0
+    shift_y=0.0
     dragging_hall=false
     facade=0
     styled=0
@@ -298,6 +305,8 @@ func reset():
     segments=[]
     invalidate_taxi()
     graph={}
+    taxi_samples.clear()
+    lane_cells.clear()
     undo=[]
     planes=[]
     pending=0
@@ -325,6 +334,8 @@ func set_site(n):
 
 func home():
     reset()
+    revision_page=false
+    versions.clear()
     screen="home"
     files.clear()
     previews.clear()
@@ -463,7 +474,7 @@ func paint_roof(b):
 
 var radial={}
 func radial_hub(b):
-    return b.p if b.id!=0 else Vector2(b.p.x,496 if flanked and design(b)[0]==9 else (640 if design(b)[0]==9 else 606))
+    return b.p if b.id!=0 else Vector2(b.p.x,shift_y+(496 if flanked and design(b)[0]==9 else (640 if design(b)[0]==9 else 606)))
 
 func rays(b):
     return [-135,-45,45,135] if design(b)[0]==4 else branches.get(b.id,[-204,-147,-90,-33,24])
@@ -653,6 +664,9 @@ var branches={}
 var stages={}
 var editing=-1
 var gesture_start=Vector2.ZERO
+var move_anchor=Vector2.ZERO
+var moved_ids={}
+var last_slots={}
 var gesture=-1
 var saved_editor=[]
 var blocked=false
@@ -681,7 +695,10 @@ func start_edit():
     tool="geometry"
     gesture=-1
     editing=buildings()[0].id
-    saved_editor=[angles.duplicate(true),lengths.duplicate(true),branches.duplicate(true),terminal,extras.duplicate(true),wings.duplicate(true),designs.duplicate(true)]
+    moved_ids.clear()
+    last_slots.clear()
+    for k in gates:last_slots[k]=slot_pos(k)
+    saved_editor=[angles.duplicate(true),lengths.duplicate(true),branches.duplicate(true),terminal,extras.duplicate(true),wings.duplicate(true),designs.duplicate(true),shift,shift_y,roads.duplicate(true)]
     blocked=false
 
 func cancel_edit():
@@ -693,6 +710,10 @@ func cancel_edit():
         extras=saved_editor[4]
         wings=saved_editor[5]
         designs=saved_editor[6]
+        shift=saved_editor[7]
+        shift_y=saved_editor[8]
+        roads=saved_editor[9]
+        moved_ids.clear()
     refresh_slots()
     saved_editor=[]
     tool=""
@@ -704,8 +725,9 @@ func international():
 func finish_edit():
     var b=focus()
     if b.is_empty():return
-    roads.erase(str(editing)+"r")
-    roads.erase(str(editing)+"o")
+    if not moved_ids.has(editing):
+        roads.erase(str(editing)+"r")
+        roads.erase(str(editing)+"o")
     if mode!=3:
         if renew<=0:return
         renew-=1
@@ -727,7 +749,18 @@ func finish_edit():
             if mode!=3:bridges+=1
         elif mode!=3 and gate_owner(k)==editing:gates[k]=maxi(gates[k],power())
     for a in planes.duplicate():
-        if a.g<REMOTE and (not gates.has(a.g) or gate_owner(a.g)==editing):planes.erase(a)
+        if a.g<0 or a.g>=REMOTE:continue
+        if not gates.has(a.g):
+            planes.erase(a)
+            continue
+        if last_slots.has(a.g) and last_slots[a.g]!=slot_pos(a.g):
+            if a.phase in ["unload","shuttle","wait","load"]:a.p=slot_pos(a.g)
+            elif a.phase=="in":
+                var fresh_route=taxi_final(a.g)+[slot_pos(a.g)]
+                while not a.path.is_empty() and not graph.has(a.path.back()):a.path.pop_back()
+                a.path.append_array(fresh_route)
+    moved_ids.clear()
+    last_slots.clear()
     tool=""
     gesture=-1
     cue("reward")
@@ -745,6 +778,9 @@ func arm_pos(b,i):
 func twist(p):
     var b=focus()
     if b.is_empty():return
+    if gesture==12:
+        move_hall(b,p)
+        return
     var c=pivot(b)
     var a=(p-c).angle()
     var before=angles.get(b.id,0.0)
@@ -806,23 +842,81 @@ func edit_press(p):
     var b=focus()
     if b.is_empty():return
     var c=pivot(b)
-    if design(b)[0]==9:
+    if design(b)[0]==9 and p.distance_to(c)>=25:
         var n=arm_at(b,p)
         if n>=0:
             gesture=n
             return
     for other in buildings():
-        if other.id!=editing and p.distance_to(pivot(other))<32:
-            if mode!=3:
-                var id=other.id
-                cancel_edit()
-                start_edit()
-                editing=id
-            else:editing=other.id
+        if p.distance_to(pivot(other))<25:
+            editing=other.id
+            move_anchor=p-other.p
+            gesture=12
+            blocked=false
             return
     if absf(p.distance_to(c)-radius_of(b))<23:
         gesture=10
         twist(p)
+        return
+    for other in buildings():
+        if hull(other).has_point(p):
+            editing=other.id
+            move_anchor=p-other.p
+            gesture=12
+            blocked=false
+            return
+
+func hits_rect(rectangle,a,b):
+    if rectangle.has_point(a) or rectangle.has_point(b):return true
+    var corners=[rectangle.position,Vector2(rectangle.end.x,rectangle.position.y),rectangle.end,Vector2(rectangle.position.x,rectangle.end.y)]
+    for j in 4:
+        if Geometry2D.segment_intersects_segment(a,b,corners[j],corners[(j+1)%4])!=null:return true
+    return false
+
+func move_hall(b,p):
+    var delta=(p-move_anchor-b.p).snapped(Vector2(2,2))
+    if delta==Vector2.ZERO:return
+    var bounds=hull(b)
+    bounds.position+=delta
+    blocked=not WORLD.grow(-18).encloses(bounds) or not ground(b.p+delta)
+    for other in buildings():
+        if b.id!=other.id and bounds.grow(4).intersects(hull(other)):blocked=true
+    for r in axes.size():
+        if not strip_on(r):continue
+        var ab=axis(r)
+        if hits_rect(bounds.grow(23),ab[0],ab[1]):blocked=true
+    for j in stand_count:
+        if bounds.grow(27).has_point(stand_pos(j)):blocked=true
+    if hangar and bounds.grow(30).intersects(Rect2(depot-Vector2(53,28),Vector2(106,56))):blocked=true
+    for w in wings:
+        if w.owner==b.id and not w.has("link_from"):
+            for j in w.n:
+                var q=wing_node(w,j+1)+delta
+                if not WORLD.grow(-16).has_point(q):blocked=true
+                for r in axes.size():
+                    if not strip_on(r):continue
+                    var ab=axis(r)
+                    if Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]).distance_to(q)<35:blocked=true
+    if blocked:return
+    if b.id==0:
+        shift+=delta.x
+        shift_y+=delta.y
+    else:b.p+=delta
+    for w in wings:
+        if w.owner!=b.id:continue
+        if w.has("link_from"):
+            w.link_from+=delta
+            continue
+        w.root+=delta
+        if w.has("nodes"):
+            for i in w.nodes.size():w.nodes[i]+=delta
+    for suffix in ["o","r"]:
+        var key=str(b.id)+suffix
+        if not roads.has(key):continue
+        var path=roads[key]
+        for j in path.size():path[j]+=delta*(1.0 if suffix=="o" else 1.0-float(j)/maxi(1,path.size()-1))
+    moved_ids[b.id]=true
+    refresh_slots()
 
 func radius_of(b):
     return arm_length(b)+38 if design(b)[0] in [4,9] else clampf(72*b.n*span(b)+38,105,210)
@@ -843,6 +937,11 @@ func edit_ui():
         button(Vector2(1360,60),"confirm",36,true,"apply_edit")
         return
     ring(c,radius,Color(.1,.35,.6,.52),3)
+    disk(c,19,CORAL if blocked and gesture==12 else SKY)
+    for direction in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
+        var tip=c+direction*13
+        line(c,tip,LIGHT,2)
+        for side in [-1,1]:line(tip,tip-direction*4+direction.orthogonal()*side*4,LIGHT,2)
     var handle=c+Vector2.from_angle(angles.get(b.id,0.0))*radius
     disk(handle,19,SKY)
     icon("reset",handle,LIGHT,.65)
@@ -868,7 +967,7 @@ func edit_ui():
 
 func buildings():
     var list=[]
-    if terminal>0:list.append({"id":0,"p":Vector2(720+shift,570),"n":terminal})
+    if terminal>0:list.append({"id":0,"p":Vector2(720+shift,570+shift_y),"n":terminal})
     list.append_array(extras)
     return list
 
@@ -1526,11 +1625,11 @@ func slot_pos(i):
     if custom.has(i):return custom[i]
     if mode==3 and terminal==1 and i in [0,1,90,91,92]:
         var dx={0:-28,1:28,90:-56,91:0,92:56}[i]
-        return Vector2(720+shift,570)+Vector2(dx,-66).rotated(angles.get(0,0.0))
+        return Vector2(720+shift,570+shift_y)+Vector2(dx,-66).rotated(angles.get(0,0.0))
     var offset=(1 if i%2 else -1)*(36+72*floori(i/2.0))
     if i>=10:
-        return Vector2(720+shift+(-1 if i%2==0 else 1)*(401+68*floori((i-10)/2.0)),504)
-    return Vector2(720+shift,570)+Vector2(offset,-66).rotated(angles.get(0,0.0))
+        return Vector2(720+shift+(-1 if i%2==0 else 1)*(401+68*floori((i-10)/2.0)),504+shift_y)
+    return Vector2(720+shift,570+shift_y)+Vector2(offset,-66).rotated(angles.get(0,0.0))
 
 func slot_count():
     return mini(10,2*terminal)+(4 if pier else 0)
@@ -1564,10 +1663,115 @@ func link(a,b):
         graph[b].append(a)
         segments.append([a,b])
 
+func taxi_snap(p):
+    if not manual_start and mode!=3:return snap(p)
+    var q=p.snapped(Vector2(2,2)).clamp(WORLD.position+Vector2(18,18),WORLD.end-Vector2(18,18))
+    var nearest=closest_lane(q)
+    if nearest!=null and q.distance_to(nearest)<13:return nearest
+    var best=10.0
+    var result=q
+    for edge in segments:
+        var point=Geometry2D.get_closest_point_to_segment(q,edge[0],edge[1])
+        var dist=q.distance_to(point)
+        if dist<best:
+            result=point
+            best=dist
+    if best<10:return result
+    for r in axes.size():
+        if not strip_on(r):continue
+        var ab=axis(r)
+        var point=Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1])
+        if point.distance_to(q)<23:return point
+    return q
+
+func taxi_stroke(p,final=false):
+    if not manual_start and mode!=3:return subdivide(drag_from,snap(p))
+    var q=taxi_snap(p) if final else p.clamp(WORLD.position+Vector2(18,18),WORLD.end-Vector2(18,18))
+    if taxi_samples.is_empty():taxi_samples=[drag_from]
+    if not final and taxi_samples[-1].distance_to(q)>=14:
+        if taxi_samples.size()>1 and Geometry2D.get_closest_point_to_segment(taxi_samples[-1],taxi_samples[-2],q).distance_to(taxi_samples[-1])<2.5:
+            taxi_samples.pop_back()
+        taxi_samples.append(q)
+    var points=taxi_samples.duplicate()
+    if points.size()>1 and points[-1].distance_to(q)<12:points.pop_back()
+    if points[-1].distance_to(q)<2:return points
+    points.append(q)
+    var path=[points[0]]
+    for j in range(1,points.size()):
+        var target=points[j]
+        var corner=j<points.size()-1
+        var radius=minf(24.0,minf(points[j-1].distance_to(target),points[j+1].distance_to(target))*.4) if corner else 0.0
+        var start=target.move_toward(points[j-1],radius)
+        var a=path[-1]
+        var steps=maxi(1,ceili(a.distance_to(start)/24.0))
+        for k in range(1,steps+1):
+            var v=a.lerp(start,float(k)/steps) if k<steps else start
+            if v.distance_to(path[-1])>.1:path.append(v)
+        if corner:
+            var finish=target.move_toward(points[j+1],radius)
+            path.append(start.lerp(target,.5).lerp(target.lerp(finish,.5),.5))
+            path.append(finish)
+    return path
+
+func connect_nodes(a,b):
+    if a==b:return
+    if not graph.has(a):graph[a]=[]
+    if not graph.has(b):graph[b]=[]
+    if not graph[a].has(b):graph[a].append(b)
+    if not graph[b].has(a):graph[b].append(a)
+
+# Keep the player's strokes unchanged for saving and undo. Only split the routing graph.
+func rebuild_junctions():
+    if not manual_start:return
+    invalidate_taxi()
+    graph={}
+    lane_cells.clear()
+    var buckets={}
+    var splits=[]
+    for i in segments.size():
+        var edge=segments[i]
+        var a=edge[0]
+        var b=edge[1]
+        splits.append([a,b])
+        var lo=Vector2i(((a.min(b)-Vector2.ONE)/48).floor())
+        var hi=Vector2i(((a.max(b)+Vector2.ONE)/48).floor())
+        var seen={}
+        for x in range(lo.x,hi.x+1):
+            for y in range(lo.y,hi.y+1):
+                var cell=Vector2i(x,y)
+                if not buckets.has(cell):buckets[cell]=[]
+                for j in buckets[cell]:
+                    if seen.has(j):continue
+                    seen[j]=true
+                    var other=segments[j]
+                    if other.has(a) or other.has(b):continue
+                    var cross=Geometry2D.segment_intersects_segment(a,b,other[0],other[1])
+                    if cross==null:
+                        for q in [a,b]:
+                            if q.distance_to(Geometry2D.get_closest_point_to_segment(q,other[0],other[1]))<.1:cross=q
+                        for q in other:
+                            if q.distance_to(Geometry2D.get_closest_point_to_segment(q,a,b))<.1:cross=q
+                    if cross==null:continue
+                    for q in [a,b,other[0],other[1]]:
+                        if cross.distance_to(q)<.1:
+                            cross=q
+                            break
+                    for index in [i,j]:
+                        if cross not in splits[index]:splits[index].append(cross)
+                buckets[cell].append(i)
+    for line_points in splits:
+        var origin=line_points[0]
+        if line_points.size()>2:line_points.sort_custom(func(a,b):return origin.distance_squared_to(a)<origin.distance_squared_to(b))
+        for j in range(1,line_points.size()):connect_nodes(line_points[j-1],line_points[j])
+    for v in graph:
+        var cell=Vector2i((v/48).floor())
+        if not lane_cells.has(cell):lane_cells[cell]=[]
+        lane_cells[cell].append(v)
+
 func subdivide(a,b):
     var path=[a]
     var cur=a
-    while cur!=b and path.size()<80:
+    while cur!=b and path.size()<256:
         var r=b-cur
         cur+=Vector2(sign(r.x)*minf(24,absf(r.x)),sign(r.y)*minf(24,absf(r.y)))
         path.append(cur)
@@ -1597,6 +1801,7 @@ func commit(path):
     if (mode in [1,2] and stock<fresh.size()) or fresh.is_empty():return false
     undo.append([segments.size(),fresh.size()])
     for ab in fresh:link(ab[0],ab[1])
+    rebuild_junctions()
     if mode in [1,2]:stock-=fresh.size()
     cue("link")
     return true
@@ -1769,12 +1974,11 @@ func taxi_route(g,r,leaving,origin=null,ignore=-1):
     var traffic={}
     for plane in planes:
         if plane.id==ignore or plane.phase not in ["in","out","park","queue"]:continue
-        # Taxi nodes are on a 24-unit grid with an 8-unit vertical offset.
-        var near=(plane.p-Vector2(0,8)).snapped(Vector2(24,24))+Vector2(0,8)
-        for ix in range(-2,3):
-            for iy in range(-2,3):
-                var v=near+Vector2(ix,iy)*24
-                if graph.has(v) and v.distance_squared_to(plane.p)<46*46:traffic[v]=600.0
+        var near=Vector2i((plane.p/48).floor())
+        for ix in range(-1,2):
+            for iy in range(-1,2):
+                for v in lane_cells.get(near+Vector2i(ix,iy),[]):
+                    if v.distance_squared_to(plane.p)<46*46:traffic[v]=600.0
     var starts=docks if leaving else exits
     var goals=exits if leaving else docks
     if origin!=null:starts={origin:0.0}
@@ -2352,32 +2556,128 @@ func simulate(delta):
         paused=true
         cue("warn")
 
-func save_run():
-    if plan in [0,3]:rail_close(false)
-    if tool=="geometry":cancel_edit()
-    if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
-    if check:savefile="user://verify-only.save"
-    var f=FileAccess.open(savefile,FileAccess.WRITE)
-    if not f:return
-    var data={}
-    for key in "site mode manual_start manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed".split(" "):
-        data[key]=get(key)
-    f.store_var(data)
-    f.close()
-    saved=true
+const SAVE_KEYS="site mode manual_start manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
+var vault=null
+var versions=[]
+var revision_page=false
+var last_blob=PackedByteArray()
+var last_file=""
+var last_stamp=0
 
-func load_run():
-    reset()
-    var f=FileAccess.open(savefile,FileAccess.READ)
-    if not f:
-        home()
-        return
-    var data=f.get_var()
+func decode_save(raw):
+    if raw.size()<16 or raw.size()>33554432 or raw.decode_u32(0)!=raw.size()-4:return {}
+    var data=bytes_to_var(raw.slice(4))
+    if not data is Dictionary or not data.has_all(["site","mode","segments","history","planes","gates"]):return {}
+    if not data.site in range(15) or not data.mode in range(4):return {}
+    return data
+
+func write_snapshot(path,raw):
+    var staged=path+".tmp"
+    var f=FileAccess.open(staged,FileAccess.WRITE)
+    if not f:return false
+    f.store_buffer(raw)
+    f.flush()
+    var ok=f.get_error()==OK
     f.close()
-    if not data is Dictionary:
+    if not ok or FileAccess.get_file_as_bytes(staged)!=raw:return false
+    if FileAccess.file_exists(path):
+        if DirAccess.rename_absolute(path,path+".prev")!=OK:return false
+    if DirAccess.rename_absolute(staged,path)==OK:return true
+    if FileAccess.file_exists(path+".prev"):DirAccess.rename_absolute(path+".prev",path)
+    return false
+
+func restore_database():
+    var rows={}
+    if vault!=null:
+        var heads=JSON.parse_string(vault.heads())
+        if heads is Array:
+            for item in heads:
+                if item.slot==item.slot.get_file() and item.slot.begins_with("airport_") and item.slot.ends_with(".save"):
+                    rows[item.slot]=item
+    for name in DirAccess.get_files_at("user://"):
+        if not name.begins_with("airport_"):continue
+        var slot=name.trim_suffix(".prev").trim_suffix(".tmp")
+        if slot.ends_with(".save") and not rows.has(slot):rows[slot]={}
+    for name in rows:
+        var path="user://"+name
+        var raw=PackedByteArray()
+        if FileAccess.file_exists(path):raw=FileAccess.get_file_as_bytes(path)
+        var original=decode_save(raw)
+        var stamp=int(original.get("saved_at",0))
+        var best=raw if not original.is_empty() else PackedByteArray()
+        for suffix in [".tmp",".prev","db"]:
+            var candidate=PackedByteArray()
+            if suffix=="db":
+                if rows[name].is_empty():continue
+                candidate=Marshalls.base64_to_raw(rows[name].data)
+            elif FileAccess.file_exists(path+suffix):candidate=FileAccess.get_file_as_bytes(path+suffix)
+            else:continue
+            var data=decode_save(candidate)
+            if not data.is_empty() and (best.is_empty() or data.get("saved_at",0)>stamp):
+                best=candidate
+                stamp=int(data.get("saved_at",0))
+        if best.is_empty():continue
+        if best!=raw:
+            if not original.is_empty():DirAccess.copy_absolute(path,path+".recovered")
+            if not write_snapshot(path,best):notice("locked","warn")
+        if vault!=null and (rows[name].is_empty() or stamp>rows[name].at):
+            vault.putFile(name,maxi(stamp,FileAccess.get_modified_time(path)*1000),Marshalls.raw_to_base64(best))
+        last_stamp=maxi(last_stamp,stamp)
+
+func list_versions():
+    versions.clear()
+    if vault!=null:
+        var items=JSON.parse_string(vault.versions())
+        if items is Array:
+            for item in items:
+                var raw=Marshalls.base64_to_raw(item.data)
+                var data=decode_save(raw)
+                if not data.is_empty() and not data.get("lose",false):versions.append([int(item.at),raw,data.mode,int(data.site/5)])
+    else:
+        for path in files:
+            if not FileAccess.file_exists(path+".prev"):continue
+            var raw=FileAccess.get_file_as_bytes(path+".prev")
+            var data=decode_save(raw)
+            if not data.is_empty() and not data.get("lose",false):versions.append([int(data.get("saved_at",FileAccess.get_modified_time(path+".prev")*1000)),raw,data.mode,int(data.site/5)])
+    versions.sort_custom(func(a,b):return a[0]>b[0])
+
+func checkpoint():
+    if screen=="play" and not lose and tool!="geometry" and plan<0 and not drag and not bending and sketch.is_empty() and pier_origin==Vector2.INF:
+        save_run()
+
+func save_run():
+    if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
+    if tool=="geometry" or plan in [0,3]:return
+    if check:savefile="user://verify-only.save"
+    var data={}
+    for key in SAVE_KEYS.split(" "):data[key]=get(key)
+    var payload=var_to_bytes(data)
+    if last_file==savefile and payload==last_blob and FileAccess.file_exists(savefile):return
+    last_stamp=maxi(last_stamp+1,int(Time.get_unix_time_from_system()*1000))
+    data.saved_at=last_stamp
+    var raw=var_to_bytes(data)
+    var header=PackedByteArray()
+    header.resize(4)
+    header.encode_u32(0,raw.size())
+    header.append_array(raw)
+    if vault!=null:vault.putFile(savefile.get_file(),last_stamp,Marshalls.raw_to_base64(header))
+    if not write_snapshot(savefile,header):
+        notice("locked","warn")
+        return
+    last_file=savefile
+    last_blob=payload
+    saved=true
+    last_save=0.0
+
+func load_run(recovered={}):
+    reset()
+    var data=recovered if not recovered.is_empty() else decode_save(FileAccess.get_file_as_bytes(savefile))
+    if data.is_empty():
         home()
         return
-    for key in data:set(key,data[key])
+    last_file=""
+    for key in SAVE_KEYS.split(" "):
+        if data.has(key):set(key,data[key])
     while cooldown.size()<axes.size():cooldown.append(0.0)
     if savefile.ends_with("airport_v3.save"):fresh()
     set_site(site)
@@ -2399,6 +2699,7 @@ func load_run():
     var old=segments.duplicate()
     segments=[]
     for ab in old:link(ab[0],ab[1])
+    rebuild_junctions()
     for a in planes:
         if a.phase=="park" and not a.has("bay"):
             a.phase="unload"
@@ -2410,6 +2711,7 @@ func load_run():
 
 func _notification(what):
     if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+        checkpoint()
         pan_drag=0
         fingers.clear()
         pinching=false
@@ -2461,8 +2763,16 @@ func activate(key):
         if chosen<0 and tool=="layout":chosen=0
         return
     if key.begins_with("slot"):
-        savefile=files[int(key.substr(4))]
-        load_run()
+        var index=int(key.substr(4))
+        if revision_page:
+            var data=decode_save(versions[index][1])
+            if data.is_empty():return
+            fresh()
+            load_run(data)
+            save_run()
+        else:
+            savefile=files[index]
+            load_run()
         return
     if key.begins_with("city"):
         map_page(int(key.right(1)))
@@ -2539,7 +2849,17 @@ func activate(key):
             map_page(city)
         "modes":screen="modes"
         "atlas":screen="map"
-        "archive":screen="archive"
+        "archive":
+            page=0
+            revision_page=false
+            screen="archive"
+        "history_page":
+            page=0
+            revision_page=not revision_page
+            if revision_page:list_versions()
+        "download_saves":
+            checkpoint()
+            if vault!=null:vault.download()
         "older":page+=1
         "newer":page-=1
         "language":
@@ -2673,9 +2993,11 @@ func remove_road():
     segments=[]
     if mode in [1,2]:stock+=item[1]
     for ab in old:link(ab[0],ab[1])
+    rebuild_junctions()
     if hangar and mode!=3 and stand_contact(-1)==null and old_graph.keys().any(func(v):return v.distance_to(depot)<=48):
         graph=old_graph
         segments=original
+        rebuild_junctions()
         undo.append(item)
         if mode in [1,2]:stock-=item[1]
         notice("taxi","warn")
@@ -2743,8 +3065,8 @@ func erase_at(p,preview):
             else:clear_building(0)
             return
         if terminal>0:
-            var roof=Rect2(720+shift-72*terminal,547,144*terminal,45)
-            var lobby=Rect2(676+shift,560,88,56)
+            var roof=Rect2(720+shift-72*terminal,547+shift_y,144*terminal,45)
+            var lobby=Rect2(676+shift,560+shift_y,88,56)
             if (pose(buildings()[0])*roof).has_point(p):
                 if preview:
                     brush.draw_rect(pose(buildings()[0])*roof,CORAL,false,3)
@@ -2795,6 +3117,7 @@ func erase_at(p,preview):
         graph={}
         undo=[]
         for e in keep:link(e[0],e[1])
+        rebuild_junctions()
         if mode in [1,2]:stock+=1
         paused=true
         cue("undo")
@@ -2895,7 +3218,8 @@ func press(p):
         return
     if tool=="taxi":
         drag=true
-        drag_from=snap(p)
+        drag_from=taxi_snap(p)
+        taxi_samples=[drag_from]
         draw_path=[drag_from]
         tool="taxi"
 
@@ -2969,7 +3293,7 @@ func update_camera():
     eye=eye.clamp(WORLD.position+margin,WORLD.end-margin)
     hover=world_pos(pointer)
     if not sketch.is_empty():sketch[1]=hover
-    if drag:draw_path=subdivide(drag_from,snap(hover))
+    if drag:draw_path=taxi_stroke(hover)
     queue_redraw()
 
 func keyboard_view(delta):
@@ -3079,6 +3403,9 @@ func handle_view(e):
 
 func _input(event):
     game_input(event.xformed_by(Transform2D(0,-position)))
+    if event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT:checkpoint()
+    elif event is InputEventScreenTouch and not event.pressed and fingers.is_empty():checkpoint()
+    elif event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode==KEY_Z:checkpoint()
 
 func game_input(event):
     if event is InputEventMouse:pointer=event.position
@@ -3109,7 +3436,7 @@ func game_input(event):
         if not sketch.is_empty():sketch[1]=hover
         if dragging_hall:
             shift=clampf(snappedf(hover.x-720,24),-120,minf(120,368-terminal*72))
-        if drag:draw_path=subdivide(drag_from,snap(hover))
+        if drag:draw_path=taxi_stroke(hover)
     if event is InputEventMouseButton:
         if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
             end_road()
@@ -3144,8 +3471,9 @@ func game_input(event):
             cue("ramp")
         elif drag:
             drag=false
-            var end=snap(world_pos(event.position))
-            if not commit(subdivide(drag_from,end)):notice("taxi","warn")
+            var path=taxi_stroke(world_pos(event.position),true)
+            if not commit(path):notice("taxi","warn")
+            taxi_samples.clear()
             draw_path=[]
 
 func _process(delta):
@@ -3166,9 +3494,10 @@ func _process(delta):
             var dt=minf(left,0.05)
             simulate(dt)
             left-=dt
+    if screen=="play":
         last_save+=delta
-        if last_save>20:
-            save_run()
+        if last_save>10:
+            checkpoint()
             last_save=0
     hum.volume_db=-80 if not sound or check else (-29 if screen=="play" and not paused else -42)
     manage_detail(delta)
@@ -3560,7 +3889,7 @@ func hall():
         for k in [-1,1]:box(720+449*k-78,535,156,33,5,base)
     for i in slot_list():
         if custom.has(i):continue
-        var p=Vector2(720,570)+(slot_pos(i)-Vector2(720+shift,570)).rotated(-angles.get(0,0.0))
+        var p=Vector2(720,570)+(slot_pos(i)-Vector2(720+shift,570+shift_y)).rotated(-angles.get(0,0.0))
         var x0=p.x
         if mode==3 and terminal==1:
             if gates.has(i):bridge_art(Vector2(x0,556),p)
@@ -3637,6 +3966,7 @@ func hub_draw():
             hub_art(hub_point(b),hub_kind,true)
             ring(hub_point(b),23,SKY,2)
 func station_allowed(p):
+    if tier==2:return true
     for b in buildings():
         if hull(b).grow(12).has_point(p) and not hubs.has(b.id):return false
     return true
@@ -4177,9 +4507,9 @@ func airport_base():
     apron_draw()
     sat_links()
     bridge_layer()
-    view_pose(Vector2(shift,0))
+    view_pose(Vector2(shift,shift_y))
     if terminal>0 and not designs.has(0):
-        view_matrix(pose(buildings()[0])*Transform2D(0,Vector2(shift,0)))
+        view_matrix(pose(buildings()[0])*Transform2D(0,Vector2(shift,shift_y)))
         hall()
     view_pose(Vector2.ZERO)
     draw_buildings()
@@ -4447,7 +4777,8 @@ func preferences():
         box(715,y-33,350,66,33,LIGHT)
         label(Vector2(890,y),values[i],26)
         areas.append([Rect2(715,y-33,350,66),["wide","resolution","language","audio"][i]])
-    button(Vector2(720,790),"exit",28)
+    if vault!=null:choice(738,["导出存档","Export saves"][lang],"download_saves")
+    else:button(Vector2(720,790),"exit",28)
 
 const GUIDE_TOOLS=["runway","grow","taxi","bridge","apron","taxi"]
 
@@ -4519,12 +4850,18 @@ func _draw():
         "map":atlas()
         "archive":
             button(Vector2(62,62),"back",30,false,"home")
+            button(Vector2(1360,62),"reset",30,revision_page,"history_page")
+            var total=versions.size() if revision_page else files.size()
             if page>0:button(Vector2(320,450),"back",28,false,"newer")
-            if (page+1)*9<files.size():button(Vector2(1120,450),"play",28,false,"older")
-            for i in mini(files.size()-page*9,9):
+            if (page+1)*9<total:button(Vector2(1120,450),"play",28,false,"older")
+            for i in mini(total-page*9,9):
                 var y=120+78*i
                 var idx=page*9+i
-                var data=previews[files[idx]]
+                var data
+                if revision_page:
+                    var entry1=versions[idx]
+                    data=[entry1[2],entry1[3],Time.get_datetime_string_from_unix_time(int(entry1[0]/1000.0)+Time.get_time_zone_from_system().bias*60,true)]
+                else:data=previews[files[idx]]
                 choice(y,data[2],"slot"+str(idx))
                 icon(MODES[data[0]],Vector2(510,y),INK)
                 label(Vector2(991,y),[["上海","深圳","东京"],["Shanghai","Shenzhen","Tokyo"]][lang][data[1]],22)
@@ -4809,6 +5146,28 @@ func test_run():
     await shot("cached_taxi")
     assert(taxi_lines.size()==segments.size()*2)
     print("CACHE EDIT OK")
+    mode=3
+    set_site(0)
+    begin()
+    layout_click(Vector2(720,570))
+    place_gate(slot_list()[0])
+    activate("geometry")
+    test_drag(Vector2(720,570),Vector2(882,642))
+    print("MOVE ",extras)
+    assert(extras[0].p==Vector2(882,642))
+    activate("discard")
+    assert(extras[0].p==Vector2(720,570))
+    activate("geometry")
+    test_drag(Vector2(720,570),Vector2(882,642))
+    activate("apply_edit")
+    save_run()
+    load_run()
+    assert(extras[0].p==Vector2(882,642) and gates.size()==1)
+    activate("taxi")
+    test_drag(Vector2(220,218),Vector2(584,312))
+    test_drag(Vector2(405,152),Vector2(405,418))
+    assert(not path_to(segments[0][0],segments[-1][1]).is_empty())
+    print("MOVE AND CROSSING OK")
     print("GUIDE AND FOUR STARTS OK")
     mode=0
     legacy_fixture()
@@ -5250,15 +5609,16 @@ func test_run():
     rail_release(border_port(7))
     assert(tracks.size()==2)
     rail_press(Vector2(720,570))
-    assert(rail_nodes.size()==2)
+    assert(rail_nodes.size()==3)
+    rail_press(border_port(1))
+    rail_release(Vector2(720,570))
+    assert(tracks.size()==3)
     activate("confirm")
     activate("hub")
     hub_press(Vector2(720,570))
     activate("metro")
     tier=2
     rail_press(Vector2(720,570))
-    rail_press(border_port(1))
-    rail_release(Vector2(720,570))
     assert(rail_nodes.size()==3 and tracks.size()==3)
     print("METRO ",rail_nodes.size()," ",tracks.size()," ",exchanges())
     await shot("metro")

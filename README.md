@@ -8,7 +8,14 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.3 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.4 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
+
+## 移动、布线和存档
+
+- 在创意模式点星形工具，拖动航站楼中央的蓝色方向手柄。点对勾确认，点取消还原。移动后检查机坪和原有滑行道的衔接。
+- 在手动建设的机场里，按住滑行道工具对应的起点，沿想要的弧线拖动，松开接入跑道或已有滑行道。交叉口可以转向。
+- 地下地铁和铁路可以穿过跑道、指廊与航站楼，也能直接在下方设站。地面和高架仍需避让。
+- 暂停施工也会保存。进入存档页，点右上角历史按钮，选择旧版本即可另存恢复。网页每个存档最多保留最近 16 版。清除站点数据、换设备或换浏览器前，请在设置中导出存档，参考[备份和恢复](database/README.md)。游戏不会自动向 GitHub 发送玩家数据。
 
 ## 下载与选版
 
@@ -16,11 +23,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.3/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.3/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.3/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.3/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.3/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.4/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.4/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.4/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.4/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.4/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
@@ -66,7 +73,7 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 - **指廊**　从楼边或已建指廊任意一段按住拖出。空地单击会新建卫星厅。点卫星厅中部可切换接驳车和小单轨，拖动主楼到卫星厅可直接接通。
 - **登机廊桥**　创意模式的老式小楼有五个推荐位置。还可在楼边自由放置，蓝色可建，红色表示冲突。
 - **调整形状**　星形按钮打开编辑，拖金点调整五星楼的单条指廊，蓝环旋转整座楼，滑块调整尺寸。更换模板或重建会影响已有机位及相关飞机，建议先暂停。
-- **轨道交通**　先放车站，再把两侧轨道端点拖到同类同层的车站。在航站楼下设站须先建航空枢纽。
+- **轨道交通**　先放车站，再把两侧轨道端点拖到同类同层的车站。地下可直接在航站楼下设站。
 
 ## 操作
 

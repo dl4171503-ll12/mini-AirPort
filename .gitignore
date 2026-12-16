@@ -3,3 +3,9 @@
 *.tmp
 .DS_Store
 Thumbs.db
+*.save
+*.sqlite*
+*.db
+*.bak
+__pycache__/
+!database/empty.sqlite3

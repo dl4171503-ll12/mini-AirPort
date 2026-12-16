@@ -8,7 +8,7 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。下方 v0.5.0 桌面发行包仍使用旧版开局规则。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.1 桌面版均从空地开局。选择「继续」会保留旧存档已有的建筑。
 
 ## 下载与选版
 
@@ -16,11 +16,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.0/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.1/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
@@ -37,7 +37,7 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 1. 点「开始」，选上海、深圳或东京，再选一个场址。骰子图标可以随机挑选。
 2. 选模式并点三角形。第一次试建推荐最右侧的紫色魔杖，即创意模式。
 3. 新局从空地开始。选跑道工具，拖出一条短跑道。点带加号的小楼，在跑道下方留出一段距离再点空地。深底白图标表示有额度，白底深色图标表示暂不可用。
-4. 用滑行道把跑道连到航站楼前的灰色机坪，在楼边点加号安装廊桥。露天位可按需单独摆放。右上角三角形开始运营，缺设施时会提示相应工具。
+4. 用滑行道把跑道连到航站楼前的灰色机坪，在楼边点加号安装廊桥。露天位可自由选址，需亲手把滑行道拖到机位内。右上角三角形开始运营，缺设施时会提示相应工具。
 5. 飞机图标下显示本局累计起降分，起飞和降落各计一分。左上角返回键可以继续、返回地图选址或回到主菜单。网页存档保存在当前浏览器里，清除站点数据会一并删除。
 
 想先练习时，点主菜单左下角的手形图标，跟着动画拖动或点击。教学独立运行，不写入存档。
@@ -50,6 +50,12 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 | 创意 | 开放模板和建设工具，可自由拆建 |
 
 运营模式每天从 10 分起，每 5 分奖励一座廊桥。单日 100 分奖励一次指廊或卫星厅建设机会及一次跑道机会。累计 300 分开放机库和首次翻新。每到一个航站楼里程碑，增加一座新楼额度和一份独立升级包。点带加号的小楼新建，点星形按钮选中旧楼，再点勾确认升级。第一次翻新外观，之后逐级扩建。
+
+## 多跑道和露天位
+
+- 跑道数量没有固定上限。创意模式直接拖出下一条。运营模式单日达到 100 分后，点跑道工具，选择平行线图标，再拖出新跑道。每条跑道都要自己接通滑行道。
+- 露天位没有六个的上限。选择三格机位图标，点空地放置，再把滑行道拖到机位。只建露天位也能运营，仍需一座航站楼。机位旁的滑行道提示表示尚未接入附近的滑行道。
+- 运营模式每第四架进场飞机优先尝试可达的露天位。廊桥满载时也会分流，旅客下机后需再等 20 秒接驳。
 
 ## 在对面建第二座楼
 

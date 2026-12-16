@@ -29,13 +29,13 @@ var days=0
 var history=0
 var daily=0
 var pax=0
-var primary=true
+var primary=false
 var runway=0
 var second=false
 var shift=0.0
 var dragging_hall=false
 var airport_orientation=0
-var terminal=1
+var terminal=0
 var facade=0
 var styled=0
 const SERVICES=["rail","ferry","cargo","metro"]
@@ -48,7 +48,7 @@ var carried=[0,0,0,0]
 var hangar=false
 var stored=0
 var parked=0
-var stand_count=3
+var stand_count=0
 var bridges=10
 var stock=50
 var permits=0
@@ -239,9 +239,9 @@ func reset():
     edit_strip=-1
     flanked=false
     previous_grid={}
-    primary=true
+    primary=false
     runway=0
-    terminal=1
+    terminal=0
     shift=0.0
     dragging_hall=false
     facade=0
@@ -252,7 +252,7 @@ func reset():
     hangar=false
     parked=0
     stored=0
-    stand_count=3
+    stand_count=0
     gates={}
     bridges=10
     stock=50
@@ -337,9 +337,6 @@ func map_page(n):
 func empty_field():
     reset()
     manual_start=true
-    primary=false
-    terminal=0
-    stand_count=0
     paused=true
 
 func begin():
@@ -491,7 +488,7 @@ func radial_slots(b):
                     j+=1
 
 func gate_path(k,reverse=false):
-    var result=spur(k-REMOTE).slice(1,-1) if k>=REMOTE else (radial[k].duplicate() if radial.has(k) else [Vector2(720+shift,474),approach(k)])
+    var result=[] if k>=REMOTE else (radial[k].duplicate() if radial.has(k) else [Vector2(720+shift,474),approach(k)])
     if reverse:result.reverse()
     return result
 
@@ -595,21 +592,18 @@ func picker():
         hits.append([p,30,"space"+str(i)])
 
 func support_ok(p):
-    if tool=="pad" and mode!=3 and stand_count>=6:return false
-    for i in 2:
+    for i in axes.size():
         if strip_on(i) and Geometry2D.get_closest_point_to_segment(p,axis(i)[0],axis(i)[1]).distance_to(p)<55:return false
     var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
     var r=Rect2(p-size/2,size)
     if not WORLD.grow(-18).encloses(r):return false
-    if flanked and (r.position.x<strip_x(0)+34 or r.end.x>strip_x(1)-34):return false
     if not ground(p):return false
-    if terminal and r.intersects(Rect2(666+shift,525,108,260) if compact_field() else Rect2(509+shift,610,422,170)):return false
     for b in buildings():
-        if r.intersects(footprint(b).grow(40)):return false
+        if r.intersects(hull(b).grow(8)):return false
     for k in slot_list():
         if r.grow(22).has_point(slot_pos(k)):return false
     for i in stand_count:
-        if r.grow(24).has_point(stand_pos(i)):return false
+        if r.grow_individual(25,27,25,27).has_point(stand_pos(i)):return false
     if tool=="pad" and hangar and r.intersects(Rect2(depot-Vector2(54,28),Vector2(108,56))):return false
     return true
 
@@ -916,7 +910,7 @@ func bridge_proposal(p):
         if q.distance_to(Geometry2D.get_closest_point_to_segment(q,other[2],other[3]))<26:ok=false
     for b in buildings():
         if design(b)[0] in [4,9] and q.distance_to(pivot(b))<51:ok=false
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         if q.distance_to(Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]))<39:ok=false
@@ -999,7 +993,7 @@ func join_pier(p,q):
     if owner<0:return
     if not room.is_empty():q=room.root
     if origin.distance_to(q)<24:return
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         if Geometry2D.segment_intersects_segment(origin,q,ab[0],ab[1])!=null or q.distance_to(Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]))<36:
@@ -1129,7 +1123,7 @@ func available(b):
         for j in stand_count:
             if r.grow(22).has_point(stand_pos(j)):return false
         if hangar and r.intersects(Rect2(depot-Vector2(53,28),Vector2(106,56))):return false
-        for i in 2:
+        for i in axes.size():
             if not strip_on(i):continue
             var ab=axis(i)
             for k in 65:
@@ -1288,7 +1282,7 @@ func can_extend(w,bend=false):
     var q=v+w.get("offset",Vector2(42*w.side,-8))
     if mode==3:
         if not WORLD.grow(-26).has_point(v) or not WORLD.grow(-26).has_point(q):return false
-        for r in 2:
+        for r in axes.size():
             if not strip_on(r):continue
             var ab=axis(r)
             if v.distance_to(Geometry2D.get_closest_point_to_segment(v,ab[0],ab[1]))<35:return false
@@ -1338,7 +1332,6 @@ func pier_click(p):
         wings.append({"root":p-Vector2(24,0),"step":Vector2(48,0),"side":1,"owner":-1,"id":id,"n":1,"offset":Vector2(0,-42)})
         if mode!=3:piers-=1
         refresh_slots()
-        if mode==3:place_gate(id*100)
         cue("ramp")
         return
     cue("warn")
@@ -1353,7 +1346,7 @@ func satellite_ok(p):
         if bounds.grow(22).has_point(slot_pos(k)):return false
     for j in stand_count:
         if bounds.grow(23).has_point(stand_pos(j)):return false
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         var c=bounds.get_center()
@@ -1526,7 +1519,7 @@ func place_gate(i):
     cue("bridge",1+(i%10)*0.045)
 
 func snap(p):
-    if mode==3 or manual_start:return (p-Vector2(0,8)).snapped(Vector2(24,24)).clamp(WORLD.position+Vector2(24,24),WORLD.end-Vector2(24,24))+Vector2(0,8)
+    if mode==3 or manual_start or tool=="taxi":return (p-Vector2(0,8)).snapped(Vector2(24,24)).clamp(WORLD.position+Vector2(24,24),WORLD.end-Vector2(24,24))+Vector2(0,8)
     if flanked:return Vector2(clampf(round(p.x/24)*24,strip_x(0),strip_x(1)),clampf(176+round((p.y-176)/24)*24,176,464))
     return Vector2(clampf(round(p.x/STEP)*STEP,168,1272),clampf(320+round((p.y-320)/STEP)*STEP,320,464))
 func link(a,b):
@@ -1577,7 +1570,15 @@ func commit(path):
 var axes=[[],[]]
 var sketch=[]
 var edit_strip=-1
-func strip_on(r):return primary if r==0 else second
+func any_strip():
+    if primary or second:return true
+    for r in range(2,axes.size()):
+        if not axes[r].is_empty():return true
+    return false
+
+func strip_on(r):
+    if r<0 or r>=axes.size():return false
+    return primary if r==0 else (second if r==1 else not axes[r].is_empty())
 func axis(r):
     if not axes[r].is_empty():return axes[r]
     if flanked:return [Vector2(strip_x(r),138-30*runway),Vector2(strip_x(r),762+30*runway)]
@@ -1586,7 +1587,7 @@ func runway_drag(p):
     paused=true
     var best=32
     edit_strip=-1
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         for i in 2:
@@ -1596,19 +1597,26 @@ func runway_drag(p):
                 edit_strip=r
                 sketch=[ab[1-i],p,i==0]
     if edit_strip<0:
-        if primary and second:
-            cue("warn")
-            return
-        edit_strip=1 if primary else 0
+        edit_strip=axes.size()
+        for r in axes.size():
+            if not strip_on(r):
+                edit_strip=r
+                break
         sketch=[p,p,false]
 
 func runway_ok():
-    if manual_start and mode!=3 and primary and tool!="runway" and (edit_strip!=1 or second or permits<=0):return false
+    if mode!=3 and any_strip() and tool!="runway" and (strip_on(edit_strip) or permits<=0):return false
     if sketch.size()!=3 or sketch[0].distance_to(sketch[1])<144:return false
     if mode!=3 and sketch[0].distance_to(sketch[1])>720+168*runway:return false
     for p in [sketch[0],sketch[1]]:
         if not WORLD.grow(-26).has_point(p):return false
-    for pad in pads:
+    for r in axes.size():
+        if not strip_on(r) or r==edit_strip:continue
+        var existing=axis(r)
+        var pair=Geometry2D.get_closest_points_between_segments(sketch[0],sketch[1],existing[0],existing[1])
+        if pair[0].distance_to(pair[1])<45:return false
+    for j in stand_count:
+        var pad=stand_pos(j)
         if Geometry2D.get_closest_point_to_segment(pad,sketch[0],sketch[1]).distance_to(pad)<55:return false
     for b in buildings():
         var box1=footprint(b).grow(24)
@@ -1621,16 +1629,23 @@ func runway_ok():
 func finish_strip(p):
     sketch[1]=p
     if runway_ok():
-        if manual_start and mode!=3:
-            if primary:permits-=1
+        if mode!=3:
+            if any_strip():permits-=1
             tool=""
+        if not manual_start:
+            for r in axes.size():
+                if strip_on(r):axes[r]=axis(r)
+            manual_start=true
+            flanked=false
+        if edit_strip==axes.size():
+            axes.append([])
+            cooldown.append(0.0)
         axes[edit_strip]=[sketch[1],sketch[0]] if sketch[2] else [sketch[0],sketch[1]]
         if edit_strip==0:primary=true
-        else:second=true
-        if mode==3:planes.clear()
-        cooldown=[0.0,0.0]
-        pending=0
-        demand=.1
+        elif edit_strip==1:second=true
+        for a in planes.duplicate():
+            if a.r==edit_strip:planes.erase(a)
+        cooldown[edit_strip]=0.0
         cue("ramp")
     else:cue("warn")
     sketch=[]
@@ -1648,8 +1663,9 @@ func closest_lane(p):
 func apron_docks(g):
     var docks={}
     if g>=REMOTE:
-        var feed=feeder()
-        if feed!=null:docks[feed]=0.0
+        var pos=stand_pos(g-REMOTE)
+        for v in graph:
+            if v.distance_to(pos)<=40:docks[v]=v.distance_to(pos)
         return docks
     var owner=gate_owner(g)
     var stop=slot_pos(g)
@@ -1755,16 +1771,10 @@ func custom_route(g,r,leaving):
     return rail
 
 func draw_axes():
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         var v=ab[1]-ab[0]
-        for leaving in ([] if manual_start else [true,false]):
-            var origin=entry(r,leaving)
-            var join=closest_lane(origin)
-            if join!=null:
-                line(origin,join,GRAY,15)
-                line(origin,join,HONEY,1.6)
         var scale1=v.length()/(720+168*runway)
         view_pose(ab[0]-v.normalized()*scale1*(360-84*runway),v.angle(),Vector2(scale1,1))
         runway_draw(0)
@@ -1782,7 +1792,7 @@ func draw_axes():
         dashed(sketch[0],sketch[1],LIGHT,3,14)
         disk(sketch[1],12,col)
 
-func custom_air():return (not axes[0].is_empty() or not axes[1].is_empty())
+func custom_air():return any_strip() and (manual_start or not axes[0].is_empty() or not axes[1].is_empty())
 var flanked=false
 var previous_grid={}
 func compact_field():
@@ -1814,6 +1824,7 @@ func draw_flanks():
         view_pose(Vector2.ZERO)
 
 func plan_roads():
+    assert(check)
     if custom_air() and not flanked:
         if site==5 and axis(0)[0]==Vector2(222,130):
             commit(subdivide(Vector2(312,200),Vector2(312,608)))
@@ -1855,7 +1866,7 @@ func ports():
     return d
 
 func access_pt(g):
-    if g>=REMOTE:return feeder()
+    if g>=REMOTE:return stand_contact(g-REMOTE)
     var q=mouths.get(g,Vector2(720+shift,474))
     var best=null
     var md=1e6
@@ -1884,16 +1895,19 @@ func route(g,start):
     return []
 
 func linked():
-    if not primary and not second:return false
+    if not any_strip():return false
     if buildings().is_empty() or slot_list().is_empty():return false
     var k=slot_list()[0]
     if manual_start:
-        for g in (gates.keys() if not gates.is_empty() else slot_list()):
-            for r in 2:
+        var candidates=gates.keys()
+        for j in stand_count:candidates.append(REMOTE+j)
+        if candidates.is_empty():candidates=slot_list()
+        for g in candidates:
+            for r in axes.size():
                 if strip_on(r) and not taxi_route(g,r,false).is_empty():return true
         return false
     if custom_air():
-        for r in 2:
+        for r in axes.size():
             if strip_on(r) and (custom_route(k,r,false).is_empty() or custom_route(k,r,true).is_empty()):return false
         return true
     if flanked:
@@ -1912,13 +1926,23 @@ func supplemental(k):
         if w.id==gate_owner(k):return true
     return false
 
-func remote_free():
-    for i in range(parked,stand_count):
-        if gate_busy(REMOTE+i):continue
+func stand_contact(index):
+    var pos=depot if index<0 else stand_pos(index)
+    var v=closest_lane(pos)
+    if v==null or pos.distance_to(v)>(48 if index<0 else 40):return null
+    return v
+
+func remote_free(r=-1):
+    for n in stand_count:
+        var i=(n+int(spawn_id/4.0))%stand_count
+        if i<parked or gate_busy(REMOTE+i) or stand_contact(i)==null:continue
         var reserved=false
         for a in planes:
             if a.phase=="park" and a.bay==i:reserved=true
-        if not reserved and not spur(i).is_empty():return REMOTE+i
+            if a.g==REMOTE+i and a.phase=="out" and a.p.distance_to(stand_pos(i))<42:reserved=true
+        if reserved:continue
+        if manual_start and r>=0 and taxi_route(REMOTE+i,r,false).is_empty():continue
+        return REMOTE+i
     return -1
 
 func slot_free(size,r=-1):
@@ -1936,7 +1960,10 @@ func slot_free(size,r=-1):
         if pick<0 or gates[g]<gates[pick] or (gates[g]==gates[pick] and dist>clearance):
             pick=g
             clearance=dist
-    return pick if pick>=0 else remote_free()
+    if pick<0 or (mode!=3 and r>=0 and spawn_id%4==3):
+        var remote=remote_free(r)
+        if remote>=0:return remote
+    return pick
 
 func reward():
     daily+=1
@@ -1993,25 +2020,10 @@ func feeder():
             if not seen.has(u):todo.append(u)
     return best if reaches_runway else null
 
-func spur(index,start=feeder()):
+func spur(index):
+    var start=stand_contact(index)
     if start==null:return []
-    var path=[start,Vector2(1296,start.y),Vector2(1296,416)]
-    if flanked:
-        var finish=depot if index<0 else stand_pos(index)
-        var side_x=strip_x(1)-48 if finish.x>720 else strip_x(0)+48
-        return [start,Vector2(side_x,start.y),Vector2(side_x,finish.y-43),Vector2(finish.x,finish.y-43),finish]
-    if index<0 and depot!=Vector2(1203,664):
-        return [start,Vector2(depot.x,start.y),depot-Vector2(0,38),depot]
-    if index>=0 and index>=stand_count-pads.size():
-        var pos=stand_pos(index)
-        return [start,Vector2(pos.x,start.y),pos]
-    if index<0:
-        path.append_array([Vector2(1296,584),Vector2(1270,610),Vector2(1220,610),Vector2(1204,626),Vector2(1204,657)])
-    else:
-        var q=stand_pos(index)
-        var lane=Vector2(1296,q.y-30)
-        path.append_array([lane,Vector2(q.x,lane.y),q])
-    return path
+    return [start,depot if index<0 else stand_pos(index)]
 
 func park_route(a):
     var reserved=stored
@@ -2020,7 +2032,8 @@ func park_route(a):
         if other.phase=="park":
             if other.get("bay",-1)<0:reserved+=1
             else:apron_next+=1
-    var dest=-1 if hangar and reserved<3 else apron_next
+    var dest=-1 if hangar and reserved<3 and stand_contact(-1)!=null else apron_next
+    if dest>=0 and dest+1>=stand_count:return false
     if dest>=stand_count or (dest>=0 and gate_busy(REMOTE+dest)):return false
     var path=spur(dest)
     if path.is_empty():return false
@@ -2040,20 +2053,23 @@ func backlog():
 func new_plane(r):
     for b in planes:
         if b.r==r and b.phase in ["land","fly"]:return false
-    var i=slot_free(0,r)
-    if i<0 and backlog()>=4:return false
+    if backlog()>=4 and slot_free(0,r)<0:return false
     var mx=0
     for g in gates:
         if not gate_busy(g):mx=maxi(mx,gates[g])
     var size=mini(mx,[0,2,4][runway])
     if spawn_id%4==3:size=0
-    if mode==3:size=spawn_id%5 if i>=0 else 0
-    i=slot_free(size,r)
+    if mode==3:size=spawn_id%5
+    var i=slot_free(size,r)
+    if i<0:size=0
     var rt=route(i,false) if i>=0 else ([ports()[-1]] if not ports().is_empty() else [])
     if flanked:rt=side_route(i,r,false)
     if custom_air():rt=custom_route(i if i>=0 else slot_list()[0],r,false)
     if manual_start and i<0:
-        for g in gates:
+        var candidates=gates.keys()
+        for j in stand_count:candidates.append(REMOTE+j)
+        rt=[]
+        for g in candidates:
             rt=taxi_route(g,r,false)
             if not rt.is_empty():break
     if rt.is_empty():return false
@@ -2188,12 +2204,12 @@ func tick(a,delta):
                 planes.erase(a)
         "out":
             if move_to(a,delta,70):
-                if cooldown[a.r]>0 or (not flanked and a.r==1 and cooldown[0]>0):
+                if cooldown[a.r]>0 or (not custom_air() and not flanked and a.r==1 and cooldown[0]>0):
                     a.block+=delta
                     return
                 a.block=0.0
                 cooldown[a.r]=8
-                if a.r and not flanked:cooldown[0]=3.5
+                if a.r and not flanked and not custom_air():cooldown[0]=3.5
                 a.phase="lineup"
                 if custom_air():a.path=[a.get("lineup",entry(a.r,true))]
                 else:a.path=[Vector2(strip_x(a.r),176)] if flanked else [Vector2(ports()[0].x,320-120*a.r)]
@@ -2233,12 +2249,15 @@ func simulate(delta):
         if mode==2:gap*=2.5
         if mode==0 and spawn_id%4==0:gap*=0.64
         demand=gap
-    for r in (2 if second else 1):
+    var start_r=spawn_id%axes.size()
+    for offset in axes.size():
+        var r=(start_r+offset)%axes.size()
+        if not strip_on(r):continue
         cooldown[r]=maxf(0,cooldown[r]-delta)
         var departure=false
         for a in planes:
-            if a.phase=="out" and a.path.is_empty() and (a.r==r or a.r==1):departure=true
-        if (primary or r==1) and not departure and cooldown[r]==0 and pending>0 and new_plane(r):pending-=1
+            if a.phase=="out" and a.path.is_empty() and a.r==r:departure=true
+        if not departure and cooldown[r]==0 and pending>0 and new_plane(r):pending-=1
     block_count=0
     for a in planes.duplicate():
         tick(a,delta)
@@ -2260,7 +2279,7 @@ func save_run():
     if plan in [0,3]:rail_close(false)
     if tool=="geometry":cancel_edit()
     if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
-    if manual_start and not primary and not second and buildings().is_empty() and wings.is_empty() and segments.is_empty() and pads.is_empty() and not hangar and rail_nodes.is_empty() and not true in transit and history==0 and not FileAccess.file_exists(savefile):return
+    if manual_start and not any_strip() and buildings().is_empty() and wings.is_empty() and segments.is_empty() and pads.is_empty() and not hangar and rail_nodes.is_empty() and not true in transit and history==0 and not FileAccess.file_exists(savefile):return
     if check:savefile="user://verify-only.save"
     var f=FileAccess.open(savefile,FileAccess.WRITE)
     if not f:return
@@ -2283,6 +2302,7 @@ func load_run():
         home()
         return
     for key in data:set(key,data[key])
+    while cooldown.size()<axes.size():cooldown.append(0.0)
     if savefile.ends_with("airport_v3.save"):fresh()
     set_site(site)
     refresh_slots()
@@ -2474,28 +2494,24 @@ func activate(key):
             begin()
         "reset":begin()
         "ready":
-            if not primary and not second:
+            if not any_strip():
                 notice("runway","warn")
                 return
             if slot_list().is_empty():
                 notice("grow","warn")
                 return
-            if manual_start:
-                if not linked():
-                    notice("taxi","warn")
-                    return
-                if gates.is_empty():
-                    notice("bridge","warn")
-                    return
-            elif not linked():plan_roads()
-            if gates.is_empty():
-                for k in slot_list().slice(0,2):place_gate(k)
-            if not linked():notice("taxi","warn")
-            else:
-                lesson=0
-                paused=false
-                tool=""
-                cue("ramp")
+            if buildings().is_empty():
+                notice("grow","warn")
+                return
+            if gates.is_empty() and stand_count==0:
+                notice("bridge","warn")
+                return
+            if not linked():
+                notice("taxi","warn")
+                return
+            paused=false
+            tool=""
+            cue("ramp")
         "pause":
             paused=not paused
             tool=""
@@ -2507,7 +2523,7 @@ func activate(key):
             tool="" if tool==key else key
         "grow":activate("layout")
         "strip":
-            if mode!=3 and primary and (second or permits<=0):
+            if mode!=3 and any_strip() and permits<=0:
                 notice("runway","warn")
                 return
             paused=true
@@ -2515,17 +2531,9 @@ func activate(key):
         "pad","depot":
             paused=true
             tool=key if tool!=key else ""
-        "apron":
-            if stand_count<6:stand_count+=1
-            else:notice("locked","warn")
+        "apron":activate("pad")
         "hangar":
-            if (history>=300 or mode==3) and not hangar:
-                if not manual_start and not linked():plan_roads()
-                if not linked() or feeder()==null:
-                    notice("taxi","warn")
-                    return
-                hangar=true
-                cue("ramp")
+            if (history>=300 or mode==3) and not hangar:activate("depot")
             else:notice("locked","warn")
         "layout","pier":
             if key=="layout" and not hall_credit():
@@ -2539,10 +2547,8 @@ func activate(key):
             tool="" if tool==key else key
             paused=true
         "runway":
-            if mode==3 and not primary:
-                tool="strip"
-                tool=""
-                cue("ramp")
+            if mode==3 or not any_strip():
+                activate("strip")
                 return
             if (mode==3 or permits>0):tool="runway"
             else:notice("locked","warn")
@@ -2567,14 +2573,8 @@ func activate(key):
                 cue("ramp")
             tool=""
         "parallel":
-            if manual_start and not second and permits>0:
-                activate("strip")
-                return
-            if not second and (mode==3 or permits>0):
-                second=true
-                if mode!=3:permits-=1
-                cue("ramp")
-            tool=""
+            if mode==3 or permits>0:activate("strip")
+            else:notice("runway","warn")
         "renew":activate("geometry")
 
 func remove_road():
@@ -2589,11 +2589,11 @@ func remove_road():
     segments=[]
     if mode in [1,2]:stock+=item[1]
     for ab in old:link(ab[0],ab[1])
-    if hangar and mode!=3 and feeder()==null:
+    if hangar and mode!=3 and stand_contact(-1)==null and old_graph.keys().any(func(v):return v.distance_to(depot)<=48):
         graph=old_graph
         segments=original
         undo.append(item)
-        stock-=item[1]
+        if mode in [1,2]:stock-=item[1]
         notice("taxi","warn")
         return
     cue("undo")
@@ -2631,8 +2631,8 @@ func erase_at(p,preview):
                     cue("undo")
                 return
         var width=360+runway*84
-        for r in 2:
-            if not (primary if r==0 else second):continue
+        for r in axes.size():
+            if not strip_on(r):continue
             var strip=Rect2(720-width,320-120*r-22,width*2,44)
             if flanked:strip=Rect2(strip_x(r)-22,138-30*runway,44,624+60*runway)
             var ab=axis(r)
@@ -2642,11 +2642,11 @@ func erase_at(p,preview):
                 return
             axes[r]=[]
             if r==0:primary=false
-            else:second=false
+            elif r==1:second=false
             cooldown[r]=0.0
             for a in planes.duplicate():
                 if a.r==r:planes.erase(a)
-            if not primary and not second:
+            if not any_strip():
                 runway=0
                 pending=0
                 demand=.1
@@ -2739,7 +2739,7 @@ func erase_at(p,preview):
                     parked=mini(parked,stand_count)
             paused=true
             for a in planes.duplicate():
-                if (a.g>=0 and a.g<REMOTE and not gates.has(a.g)) or (a.r==1 and not second):planes.erase(a)
+                if (a.g>=0 and a.g<REMOTE and not gates.has(a.g)) or not strip_on(a.r):planes.erase(a)
             cue("undo")
             return
 
@@ -2819,7 +2819,7 @@ func press(p):
                 elif tool!="erase":
                     place_gate(i)
                 return
-    if (tool=="taxi" or (not manual_start and tool=="")) and (manual_start or mode==3 or (p.y>(145 if flanked else 284) and p.y<482)):
+    if tool=="taxi":
         drag=true
         drag_from=snap(p)
         draw_path=[drag_from]
@@ -3019,8 +3019,7 @@ func _input(event):
         elif drag:
             drag=false
             var end=snap(world_pos(event.position))
-            if not manual_start and end==drag_from and segments.is_empty():plan_roads()
-            elif not commit(subdivide(drag_from,end)):notice("taxi","warn")
+            if not commit(subdivide(drag_from,end)):notice("taxi","warn")
             draw_path=[]
 
 func _process(delta):
@@ -3527,20 +3526,12 @@ func apron_surface():
             var hw=72*b.n*span(b)+13
             var top=147 if design(b)[0]>0 else 103
             pts2=xf*racetrack(b.p.x-hw,b.p.y-top,hw*2,top+2,12)
-        var mouth=xf*(center+Vector2(0,-(arm_length(b)+60 if radial_shape else 96)))
-        var dock=closest_lane(mouth)
-        if dock!=null and (not manual_start or dock.distance_to(mouth)<=60):
-            line(mouth,dock,edge,34)
-            line(mouth,dock,slab,30)
         if pts2.size()>3:
             draw_colored_polygon(pts2,slab)
             stroke(pts2,edge,1.4)
     for w in wings:
         for j in w.n:
             var k=w.id*100+j
-            if w.owner==-1 or w.has("link_from"):
-                var dock=access_pt(k)
-                if dock!=null:line(dock,mouths[k],GRAY,13)
             line(wing_node(w,j),wing_node(w,j+1),slab,66)
             line(wing_node(w,j+1),slot_pos(k),slab,60)
             disk(slot_pos(k),30,slab)
@@ -3562,14 +3553,9 @@ func apron_draw():
             var pt1=stand_pos(i)
             box(pt1.x-26,pt1.y-28,52,56,6,Color("c9ceca"))
     elif original_count>0:box(start,463,104 if pier else 164,62+(int((original_count-1)/2) if pier else int((original_count-1)/3))*63,9,Color("c9ceca"))
-    var junction=feeder()
-    for i in range(-1 if hangar else 0,stand_count):
-        var route_pts=spur(i,junction)
-        if route_pts.is_empty():continue
-        stroke(route_pts,GRAY,15)
-        stroke(route_pts,Color("ffe19a"),1.8)
     for i in stand_count:
         var q=stand_pos(i)
+        if tool in ["pad","taxi"] and stand_contact(i)==null:icon("taxi",q-Vector2(0,41),CORAL,.65)
         stroke([q+Vector2(-22,-20),q+Vector2(-22,22),q+Vector2(22,22),q+Vector2(22,-20)],LIGHT,2)
         if i<parked:aircraft(q,PI/2,0.81,LIGHT)
         else:line(q+Vector2(0,-18),q+Vector2(0,7),HONEY,2)
@@ -3579,7 +3565,7 @@ func apron_draw():
         box(1150,636,106,55,4,GRAY)
         for i in 8:rect(1155+i*12,639,8,47,LIGHT)
         rect(1158,636,90,8,INK)
-        if junction==null:icon("taxi",Vector2(1204,609),CORAL)
+        if stand_contact(-1)==null:icon("taxi",Vector2(1204,609),CORAL)
         for n in stored:disk(Vector2(1175+21*n,665),5,HONEY)
         view_pose(Vector2.ZERO)
 
@@ -3686,7 +3672,7 @@ func end_of(line1):
 
 func rail_allowed(a,b,h):
     if h==2:return true
-    for r in 2:
+    for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
         if Geometry2D.segment_intersects_segment(a,b,ab[0],ab[1])!=null:return false
@@ -3920,15 +3906,16 @@ func marine():
     draw_texture(bay,Vector2.ZERO)
     ring(POS,410,Color(.2,.3,.4,.28),2)
     box(525,365,390,126,12,Color(.2,.25,.3,.11))
-    if flanked:
-        for r in 2:
-            if primary if r==0 else second:box(562+r*302,365,13,168,3,INK)
-    for y in (([385] if second else [])+([420] if primary else [])):
-        if flanked:continue
-        box(570,y,300,14,2,INK)
-        dashed(Vector2(583,y+7),Vector2(850,y+7),LIGHT,2,8)
-    if terminal>0:box(678,474,84,17,3,CORAL)
-    box(679,502,82,22,10,GRAY)
+    for r in axes.size():
+        if not strip_on(r):continue
+        var ab=axis(r)
+        var left=POS+(ab[0]-MID)*.136
+        var right=POS+(ab[1]-MID)*.136
+        line(left,right,INK,6)
+        dashed(left,right,LIGHT,1,5)
+    for b in buildings():
+        var q=POS+(b.p-MID)*.136
+        box(q.x-10,q.y-4,20,8,3,CORAL)
     for item in coasts[str(site)]:
         if valid_site(pt(item)):
             disk(pt(item),11,LIGHT)
@@ -3970,9 +3957,6 @@ func field():
     draw_texture(fieldtex,WORLD.position)
     apron_surface()
     road_network()
-    if not custom_air() and mode!=3 and not flanked and primary and screen=="play" and (tool=="taxi" or tool=="runway"):
-        for sx in [1,-1]:
-            dashed(Vector2(720+sx*(368+84*runway),320),Vector2(720+sx*550,320),Color(0.15,0.25,0.34,0.45),2,9)
     if tool=="taxi" and screen=="play":
         var start=snap(world_pos(Vector2.ZERO))
         var stop=snap(world_pos(MID*2))
@@ -3980,10 +3964,6 @@ func field():
         for x in range(int(start.x),int(stop.x)+1,stride):
             for y in range(int(start.y),int(stop.y)+1,stride):disk(Vector2(x,y),1.35,Color(0.27,0.4,0.48,0.24))
     if second and not flanked and not custom_air() and tool!="strip":
-        for port in ports():
-            var x=port.x
-            line(Vector2(x,200),Vector2(x,320),GRAY,15)
-            dashed(Vector2(x,200),Vector2(x,320),LIGHT,1.4,6)
         runway_draw(200)
     for e in segments:
         line(e[0],e[1],GRAY,16)
@@ -3991,9 +3971,6 @@ func field():
         disk(e[1],8,GRAY)
     for e in segments:
         line(e[0],e[1],Color("ffe19a"),1.8)
-    if not custom_air() and not flanked and segments.is_empty() and primary and terminal>0:
-        for e in standard_taxi():
-            dashed(Vector2(e[0],e[1]),Vector2(e[2],e[3]),Color("97a2a4"),6,9)
     if draw_path.size()>=2:stroke(draw_path,CORAL,6)
     if custom_air():draw_axes()
     elif tool=="strip":draw_axes()
@@ -4088,13 +4065,11 @@ func hud():
         var q=Vector2(720+(i-4)*78,BOTTOM)
         var locked=(key=="pier" and (piers==0 and wings.is_empty())) or (key=="runway" and permits==0 and primary) or (key=="hangar" and history<300) or (key=="renew" and renew<=0) or (key=="erase" and mode==1)
         var action="layout" if key=="grow" else key
-        if (mode==3 or (manual_start and not primary)) and key=="runway":action="strip"
-        if (mode==3 or manual_start) and key=="apron":action="pad"
-        if mode==3 and key=="hangar":action="depot"
+        if (mode==3 or not any_strip()) and key=="runway":action="strip"
+        if key=="apron":action="pad"
+        if key=="hangar" and (mode==3 or (history>=300 and not hangar)):action="depot"
         if key=="renew":action="geometry"
         if key=="grow":locked=not hall_credit()
-        if key=="apron":locked=stand_count>=6
-        if key=="runway" and primary and second and runway>=2:locked=true
         if key=="bridge":locked=bridges<1
         if key=="taxi":locked=mode in [1,2] and stock<=0
         if key=="renew":locked=renew<=0 or buildings().is_empty()
@@ -4126,13 +4101,10 @@ func hud():
         var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
         draw_rect(camera()*Rect2(q-size/2,size),SKY if support_ok(q) else CORAL,false,3)
     if tool=="runway":
-        if not manual_start and not second and not flanked:
-            box(360,178,720,44,5,Color(0.15,0.22,0.29,0.16))
-            dashed(Vector2(390,200),Vector2(1050,200),INK,2.5,15)
         button(Vector2(758,752),"extend",29,false,"",runway>=2)
-        button(Vector2(836,752),"parallel",29,false,"",second)
+        button(Vector2(836,752),"parallel",29)
     if manual_start and paused:
-        var next=798 if not primary and not second else (564 if buildings().is_empty() else (408 if segments.is_empty() else (486 if gates.is_empty() else 0)))
+        var next=798 if not any_strip() else (564 if buildings().is_empty() else (408 if segments.is_empty() else (486 if gates.is_empty() and stand_count==0 else 0)))
         if next:ring(Vector2(next,BOTTOM),34+2*sin(t*4),CORAL,3)
     elif mode==3:
         if buildings().is_empty():ring(Vector2(564,BOTTOM),32,CORAL,3)
@@ -4244,7 +4216,7 @@ func preferences():
         areas.append([Rect2(715,y-33,350,66),["wide","resolution","language","audio"][i]])
     button(Vector2(720,790),"exit",28)
 
-const GUIDE_TOOLS=["runway","grow","taxi","bridge","apron"]
+const GUIDE_TOOLS=["runway","grow","taxi","bridge","apron","taxi"]
 
 func guide_target():
     match lesson:
@@ -4253,6 +4225,7 @@ func guide_target():
         3:return [Vector2(720,320),Vector2(720,464)]
         4:return [slot_pos(slot_list()[0])]
         5:return [Vector2(948,492)]
+        6:return [Vector2(720,464),Vector2(936,464)]
     return []
 
 func guide_release(a,b):
@@ -4277,6 +4250,8 @@ func guide_release(a,b):
             support_click(pts[0])
             tool=""
             if pads.is_empty():return
+        6:
+            if not commit(subdivide(pts[0],pts[1])):return
     lesson+=1
     cue("ping")
 
@@ -4284,7 +4259,7 @@ func guide_draw():
     field()
     button(Vector2(61,60),"back",28,false,"home")
     for i in GUIDE_TOOLS.size():
-        var q=Vector2(544+88*i,812)
+        var q=Vector2(500+88*i,812)
         disk(q,32,CORAL if lesson==i+1 else (INK if lesson>i else LIGHT))
         icon(GUIDE_TOOLS[i],q,LIGHT if lesson>=i+1 else GRAY)
     var pts=guide_target()
@@ -4367,9 +4342,24 @@ func test_click(p):
     ev.pressed=false
     _input(ev)
 
+func legacy_ready_fixture():
+    assert(check)
+    if primary or second:
+        if manual_start and primary and not buildings().is_empty():
+            var touch=Geometry2D.get_closest_point_to_segment(Vector2(720,464),axis(0)[0],axis(0)[1])
+            commit(subdivide(snap(touch),Vector2(720,464)))
+        elif not linked() and not slot_list().is_empty():plan_roads()
+        if gates.is_empty():
+            for g in slot_list().slice(0,2):place_gate(g)
+    activate("ready")
+
 func legacy_fixture():
+    assert(check)
     fresh()
     reset()
+    primary=true
+    terminal=1
+    stand_count=3
     if site==5:
         axes[0]=[Vector2(222,130),Vector2(222,760)]
         axes[1]=[Vector2(1350,130),Vector2(1350,760)]
@@ -4407,11 +4397,11 @@ func test_run():
     var prior_file=savefile
     activate("lesson")
     await shot("lesson")
-    for step in 5:
+    for step in GUIDE_TOOLS.size():
         var pts=guide_target()
         test_drag(pts[0],pts[-1])
         assert(lesson==step+2)
-    assert(screen=="guide" and savefile==prior_file and history==0)
+    assert(screen=="guide" and savefile==prior_file and history==0 and remote_free(0)==REMOTE)
     activate("home")
     for variant in 4:
         mode=variant
@@ -4429,7 +4419,7 @@ func test_run():
         assert(stand_count==1)
         activate("taxi")
         test_drag(Vector2(720,320),Vector2(720,464))
-        assert(linked())
+        assert(not linked() and not taxi_route(slot_list()[0],0,false).is_empty())
         activate("ready")
         assert(paused and gates.is_empty())
         activate("bridge")
@@ -4489,6 +4479,67 @@ func test_run():
     activate("return_map")
     assert(screen=="map")
     print("QUOTAS MENU AND DETOUR OK")
+    for site_no in 15:
+        set_site(site_no)
+        for variant in 4:
+            mode=variant
+            activate("begin")
+            activate("ready")
+            activate("taxi")
+            test_click(Vector2(720,416))
+            activate("ready")
+            assert(paused and not any_strip() and axes==[[],[]] and buildings().is_empty() and stand_count==0 and pads.is_empty() and segments.is_empty() and gates.is_empty())
+    print("60 EMPTY STARTS OK")
+    set_site(0)
+    for variant in [0,3]:
+        mode=variant
+        begin()
+        layout_click(Vector2(720,570))
+        assert(not any_strip() and segments.is_empty() and gates.is_empty() and stand_count==0)
+        for j in 6:
+            if j>0 and mode==0:
+                daily=99
+                reward()
+                activate("runway")
+                activate("parallel")
+            elif tool!="strip":activate("strip")
+            var y=320-j*72
+            runway_drag(Vector2(360,y))
+            finish_strip(Vector2(1080,y))
+            assert(strip_on(j) and permits==0 and segments.is_empty())
+        assert(axes.size()==6 and cooldown.size()==6)
+        activate("apron")
+        for j in 7:support_click(Vector2(900+j*60,504))
+        assert(pads.size()==7 and stand_count==7 and segments.is_empty())
+        activate("ready")
+        assert(paused and segments.is_empty() and gates.is_empty())
+        assert(commit(subdivide(Vector2(912,-40),Vector2(912,488))))
+        assert(linked() and remote_free(0)==REMOTE)
+        save_run()
+        load_run()
+        assert(axes.size()==6 and pads.size()==7 and cooldown.size()==6 and linked())
+        for r in 6:
+            assert(new_plane(r))
+            var aircraft1=planes[0]
+            assert(aircraft1.r==r and aircraft1.g==REMOTE)
+            var before=pax
+            for frame in 4200:
+                if planes.is_empty():break
+                cooldown[r]=maxf(0,cooldown[r]-.05)
+                tick(aircraft1,.05)
+            print("RUNWAY ",mode," ",r," ",aircraft1.phase," ",pax-before)
+            assert(planes.is_empty() and pax>before)
+        if mode==0:
+            place_gate(slot_list()[0])
+            assert(commit(subdivide(Vector2(720,320),Vector2(720,464))))
+            spawn_id=3
+            assert(new_plane(0) and planes[-1].g==REMOTE)
+            planes=[]
+        else:
+            unbuild(Vector2(570,320))
+            unbuild(Vector2(570,248))
+            assert(not primary and not second and strip_on(5) and linked())
+    print("SIX RUNWAYS AND REMOTE TRANSFERS OK")
     print("GUIDE AND FOUR STARTS OK")
     mode=0
     legacy_fixture()
@@ -4511,11 +4562,11 @@ func test_run():
         set_site(k)
         legacy_fixture()
         assert(bridges==10 and stock==50)
-        activate("ready")
+        legacy_ready_fixture()
         assert(linked() and stock==50 and gates.size()==2)
     set_site(0)
     legacy_fixture()
-    activate("ready")
+    legacy_ready_fixture()
     for k in 220:simulate(.05)
     await shot("game")
     print("FIRST ",history)
@@ -4529,8 +4580,8 @@ func test_run():
     reward()
     assert(renew==1 and permits==1 and piers==1)
     terminal=3
-    activate("parallel")
-    activate("hangar")
+    second=true
+    hangar=true
     for i in range(2,6):place_gate(i)
     await shot("upgrade")
     save_run()
@@ -4540,7 +4591,7 @@ func test_run():
     for testmode in 3:
         mode=testmode
         legacy_fixture()
-        activate("ready")
+        legacy_ready_fixture()
         terminal=3
         for j in range(2,6):place_gate(j)
         for step in 72000:simulate(.05)
@@ -4549,7 +4600,7 @@ func test_run():
     for m in 4:
         mode=m
         legacy_fixture()
-        activate("ready")
+        legacy_ready_fixture()
         for s in 50000:simulate(.05)
         print("SLOW ",m, " lost ",lose, " total ", history," block ",block_count)
         if m>=2:assert(not lose)
@@ -4557,10 +4608,10 @@ func test_run():
     activate('mode3')
     await shot("creative_map")
     legacy_fixture()
-    activate('parallel')
+    second=true
     activate('extend')
     activate('extend')
-    activate('hangar')
+    hangar=true
     activate('pier')
     terminal=5
     for i in 10:place_gate(i)
@@ -4568,7 +4619,7 @@ func test_run():
     plan_roads()
     commit(subdivide(Vector2(192,368),Vector2(1200,368)))
     assert(segments.size()>50 and gates.size()==10 and second and runway==2 and hangar and stock==50 and bridges==10)
-    activate('ready')
+    legacy_ready_fixture()
     for i in 4300:simulate(.05)
     await shot("creative")
     print("FREE ",segments.size()," ",gates.size()," ",history," ",lose)
@@ -4588,7 +4639,10 @@ func test_run():
     set_site(10)
     legacy_fixture()
     history=3000
-    activate("hangar")
+    plan_roads()
+    hangar=true
+    commit(subdivide(Vector2(1056,416),Vector2(1200,416)))
+    commit(subdivide(Vector2(1200,416),Vector2(1200,632)))
     assert(linked() and hangar)
     for i in 4:
         activate(SERVICES[i])
@@ -4606,7 +4660,7 @@ func test_run():
             rail_press(border_port(3))
             rail_release(pick)
         activate("confirm")
-    activate("ready")
+    legacy_ready_fixture()
     spawn_id=6
     var saw=false
     for step in 1800:
@@ -4626,10 +4680,11 @@ func test_run():
     history=3000
     for e in [[432,320,432,392],[432,392,960,392],[960,320,960,392]]:
         commit(subdivide(Vector2(e[0],e[1]),Vector2(e[2],e[3])))
-    activate("hangar")
+    hangar=true
+    depot=Vector2(960,434)
     assert(hangar and feeder()==Vector2(960,392))
     spawn_id=6
-    activate("ready")
+    legacy_ready_fixture()
     for step in 1800:simulate(.05)
     print("CUSTOM ",feeder()," stored ",stored)
     assert(stored==1)
@@ -4642,7 +4697,7 @@ func test_run():
     press(Vector2(720,572))
     save_run()
     load_run()
-    activate("ready")
+    legacy_ready_fixture()
     print("EMPTY ",terminal," ",primary," ",paused)
     assert(terminal==0 and not primary and paused)
     await shot("blank")
@@ -4663,7 +4718,7 @@ func test_run():
     assert(wings[0].n==2)
     test_drag(Vector2(761,569),Vector2(850,478))
     for k in slot_list():place_gate(k)
-    activate("ready")
+    legacy_ready_fixture()
     for i in 1600:simulate(.05)
     print("REBUILT ",history," ",gates.size()," ",wings.size())
     assert(history>0)
@@ -4672,10 +4727,10 @@ func test_run():
     load_run()
     assert(extras.size()==2 and wings.size()==2 and custom.size()==12)
     legacy_fixture()
-    activate("parallel")
-    activate("ready")
+    second=true
+    legacy_ready_fixture()
     unbuild(Vector2(720,320))
-    activate("ready")
+    legacy_ready_fixture()
     for step in 1600:simulate(.05)
     print("SECOND ONLY ",history)
     assert(history>0 and not primary and second)
@@ -4689,7 +4744,7 @@ func test_run():
     print("TEMPLATE ",designs," slots ",slot_list())
     assert(designs.has(0) and designs[0][0]==9)
     for i in slot_list():place_gate(i)
-    activate("ready")
+    legacy_ready_fixture()
     await shot("star")
     for step in 1800:simulate(.05)
     assert(history>0)
@@ -4700,7 +4755,7 @@ func test_run():
     support_click(Vector2(366,492))
     print("SUPPORT ",hangar," ",pads)
     assert(hangar and pads.size()==1)
-    activate("ready")
+    legacy_ready_fixture()
     await shot("support")
     legacy_fixture()
     activate("pier")
@@ -4715,7 +4770,7 @@ func test_run():
         layout_click(Vector2(720,570))
         assert(designs[0][0]==k and slot_list().size()>=3)
         for idx in slot_list():place_gate(idx)
-        activate("ready")
+        legacy_ready_fixture()
         for step in 400:simulate(.05)
         assert(history>0)
         if k in [4,9]:
@@ -4727,7 +4782,7 @@ func test_run():
     print("DESIGNS ",designs," ",custom.size())
     assert(designs[0][0]==9 and custom.size()>=15)
     assert(not flanked and not second and primary)
-    activate("ready")
+    legacy_ready_fixture()
     for step in 280:simulate(.05)
     await shot("daxing")
     unbuild(Vector2(720,320))
@@ -4738,7 +4793,7 @@ func test_run():
     set_site(5)
     legacy_fixture()
     assert(axis(0)[0].x==axis(0)[1].x)
-    activate("ready")
+    legacy_ready_fixture()
     for step in 1800:simulate(.05)
     print("BAOAN ",history)
     await shot("baoan")
@@ -4747,7 +4802,7 @@ func test_run():
     activate("strip")
     runway_drag(axis(0)[1])
     finish_strip(Vector2(985,142))
-    activate("ready")
+    legacy_ready_fixture()
     for step in 2000:simulate(.05)
     print("CUSTOM AXIS ",axis(0)," score ",history)
     assert(history>=2)
@@ -4802,7 +4857,7 @@ func test_run():
     print("EDIT ",angles," ",branches," ",lengths," ",slot_list().size())
     assert(slot_list().size()>15)
     for i in slot_list():place_gate(i)
-    activate("ready")
+    legacy_ready_fixture()
     await shot("expanded")
     assert(not second and not flanked and primary)
     save_run()
@@ -4816,6 +4871,10 @@ func test_run():
     pier_click(Vector2(438,555))
     assert(wings.size()==1 and wings[0].owner==-1)
     var extra_id=wings[0].id*100
+    assert(not gates.has(extra_id))
+    place_gate(extra_id)
+    commit(subdivide(Vector2(1056,416),Vector2(1152,416)))
+    commit(subdivide(Vector2(1152,416),Vector2(1152,464)))
     assert(gates.has(extra_id) and slot_free(0)<100)
     for k in [0,1]:planes.append({"id":k+10,"g":k,"phase":"unload","r":0})
     assert(slot_free(0)==extra_id)
@@ -4897,7 +4956,7 @@ func test_run():
         test_click(arm_pos(bb,j)+u*23)
     print("DENSE ",gates.size()," manual ",manual.size())
     assert(gates.size()>27)
-    activate("ready")
+    legacy_ready_fixture()
     await shot("dense")
     for n in 1100:simulate(.05)
     assert(history>0)
@@ -4992,7 +5051,7 @@ func test_run():
     await shot("five_preview")
     for i in [0,1,90,91,92]:test_click(slot_pos(i))
     assert(gates.size()==5)
-    activate("ready")
+    legacy_ready_fixture()
     for j in 1000:simulate(.05)
     assert(history>0)
     await shot("five")

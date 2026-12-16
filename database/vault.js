@@ -4,6 +4,26 @@ window.MiniAirportVault = (() => {
   const slots = new Map(), recent = new Map();
   let db, chain = Promise.resolve();
   let manualStamp = 0, manualState = 0;
+  const deleted = name + ':deleted:';
+  function isDeleted(slot) {
+    try { return localStorage.getItem(deleted+slot)==='1'; } catch { return false; }
+  }
+  function erase(slot) {
+    if(!/^airport_(?:v3|[0-9]+)\.save$/.test(slot))return false;
+    try {
+      localStorage.setItem(deleted+slot,'1');
+      localStorage.removeItem(prefix+slot);
+    } catch(e) {report(e);return false;}
+    slots.delete(slot);
+    recent.delete(slot);
+    chain=chain.then(()=>new Promise((resolve,reject)=>{
+      const tx=db.transaction('revisions','readwrite');
+      tx.objectStore('revisions').delete(IDBKeyRange.bound([slot,0],[slot,Number.MAX_SAFE_INTEGER]));
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+    })).catch(report);
+    return true;
+  }
   const valid = row => row && /^airport_(?:v3|[0-9]+)\.save$/.test(row.slot) &&
     Number.isSafeInteger(row.at) && typeof row.data === 'string' && row.data.length > 20;
   function retain(row) {
@@ -60,12 +80,13 @@ window.MiniAirportVault = (() => {
           read.onsuccess=()=>resolve(read.result);
         };
       });
-      rows.forEach(retain);
+      for(const row of rows)if(!isDeleted(row.slot))retain(row);
+      for(const slot of new Set(rows.map(row=>row.slot).filter(isDeleted)))erase(slot);
     } catch(e) { report(e); }
     try {
       for(const key of Object.keys(localStorage).filter(k=>k.startsWith(prefix))) {
         const row=JSON.parse(localStorage.getItem(key));
-        if(valid(row)){retain(row);persist(row);}
+        if(valid(row)&&!isDeleted(row.slot)){retain(row);persist(row);}
       }
     } catch(e) { report(e); }
   })();
@@ -75,11 +96,12 @@ window.MiniAirportVault = (() => {
     a.href=url;a.download='MiniAirport-'+new Date().toISOString().slice(0,10)+'.json';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),10000);
   }
-  return {ready,download,report,
+  return {ready,download,report,erase,isDeleted,
     heads:()=>JSON.stringify([...slots.values()]),
     versions:()=>JSON.stringify([...recent.values()].flatMap(list=>list.slice(1)).sort((a,b)=>b.at-a.at)),
     saveState:()=>manualState,
     putFile(slot,at,data,manual=false){
+      if(isDeleted(slot)){manualState=-1;return report(Error('Deleted save'));}
       const row={slot,at:Number(at),data};
       if(manual){manualStamp=row.at;manualState=0;}
       if(!valid(row))return report(Error('invalid save'));

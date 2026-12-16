@@ -1,4 +1,13 @@
 const manifest=/*MANIFEST*/, embedded=/*BUNDLE*/;
+const gameCanvas=document.getElementById('canvas');
+if(gameCanvas){
+  gameCanvas.tabIndex=0;
+  gameCanvas.style.touchAction='none';
+  gameCanvas.addEventListener('pointerdown',()=>gameCanvas.focus({preventScroll:true}),true);
+  gameCanvas.addEventListener('keydown',e=>{
+    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();
+  });
+}
 const boot=document.createElement('div');
 boot.id='boot';
 boot.innerHTML='<img width="92" height="92" alt=""><div id="loading-message" role="status" aria-live="polite" style="font:500 17px system-ui,sans-serif;letter-spacing:.04em;margin-top:18px">资源正在加载，请稍后</div><div style="margin:14px 0 10px;width:min(260px,62vw);height:6px;background:#dddcd3;border-radius:5px;overflow:hidden"><div id="progress" style="height:100%;width:0;background:#df6144"></div></div><output style="font:500 15px system-ui;font-variant-numeric:tabular-nums">0%</output><button hidden style="margin-top:16px;padding:10px 22px;border-radius:20px;border:none;background:#23374b;color:white">重新加载</button>';

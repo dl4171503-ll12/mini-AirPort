@@ -38,8 +38,13 @@ if __name__=='__main__':
     for f in web.iterdir():
         if f.is_file():shutil.copy2(f,out/f.name)
     (out/'game.html').write_text(pack(),encoding='utf8')
+    import zipfile
+    html=pack(True)
+    html=html.replace('<title>迷你机场</title>','<title>迷你机场 · 本地版</title>')
+    with zipfile.ZipFile(out/'MiniAirport-Offline.zip','w',zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr('MiniAirport-Offline.html',html)
+        for notice in web.glob('*.txt'):
+            bundle.write(notice,'Notices/'+notice.name)
     if len(sys.argv)>1:
-        html=pack(True)
-        html=html.replace('<title>迷你机场</title>','<title>迷你机场 · 本地版</title>')
         Path(sys.argv[1]).write_text(html,encoding='utf8')
 

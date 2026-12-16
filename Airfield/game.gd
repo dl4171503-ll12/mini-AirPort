@@ -77,6 +77,7 @@ var pending=0
 var spawn_id=0
 var block_count=0
 var lose=false
+var manual_start=false
 var lesson=0
 var pts={}
 var locale_font:Font
@@ -199,6 +200,7 @@ func notice(key,noise="ping"):
     cue(noise)
 
 func reset():
+    manual_start=false
     eye=MID
     zoom_level=1.0
     mirror_id=-1
@@ -332,16 +334,18 @@ func map_page(n):
     set_site(n*5)
     screen="map"
 
-func begin(tutorial=false):
-    fresh()
+func empty_field():
     reset()
-    if site==5 and not tutorial:
-        axes[0]=[Vector2(222,130),Vector2(222,760)]
-        axes[1]=[Vector2(1350,130),Vector2(1350,760)]
-    screen="play"
+    manual_start=true
+    primary=false
+    terminal=0
+    stand_count=0
     paused=true
-    lesson=1 if tutorial else 0
-    tool="taxi"
+
+func begin():
+    fresh()
+    empty_field()
+    screen="play"
     cue("day")
 
 func power():
@@ -591,6 +595,9 @@ func picker():
         hits.append([p,30,"space"+str(i)])
 
 func support_ok(p):
+    if tool=="pad" and mode!=3 and stand_count>=6:return false
+    for i in 2:
+        if strip_on(i) and Geometry2D.get_closest_point_to_segment(p,axis(i)[0],axis(i)[1]).distance_to(p)<55:return false
     var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
     var r=Rect2(p-size/2,size)
     if not WORLD.grow(-18).encloses(r):return false
@@ -694,7 +701,10 @@ func finish_edit():
     saved_editor=[]
     refresh_slots()
     for k in gates.keys():
-        if k not in slot_list():gates.erase(k)
+        if k not in slot_list():
+            gates.erase(k)
+            if mode!=3:bridges+=1
+        elif mode!=3 and gate_owner(k)==editing:gates[k]=maxi(gates[k],power())
     for a in planes.duplicate():
         if a.g<REMOTE and (not gates.has(a.g) or gate_owner(a.g)==editing):planes.erase(a)
     tool=""
@@ -765,6 +775,13 @@ func arm_at(b,p,tip_only=false):
     return index
 
 func edit_press(p):
+    if mode!=3:
+        for hall1 in buildings():
+            if hull(hall1).grow(12).has_point(p):
+                editing=hall1.id
+                cue("ping")
+                break
+        return
     var b=focus()
     if b.is_empty():return
     var c=pivot(b)
@@ -794,6 +811,16 @@ func edit_ui():
     if b.is_empty():return
     var c=pivot(b)
     var radius=radius_of(b)
+    if mode!=3:
+        for hall1 in buildings():
+            var pin=pivot(hall1)
+            disk(pin,23,CORAL if hall1.id==editing else LIGHT)
+            icon("renew",pin,LIGHT if hall1.id==editing else INK)
+        painting=false
+        view_pose(Vector2.ZERO)
+        button(Vector2(62,60),"back",30,false,"discard")
+        button(Vector2(1360,60),"confirm",36,true,"apply_edit")
+        return
     ring(c,radius,Color(.1,.35,.6,.52),3)
     var handle=c+Vector2.from_angle(angles.get(b.id,0.0))*radius
     disk(handle,19,SKY)
@@ -1089,7 +1116,7 @@ func refresh_slots():
 
 func available(b):
     var r=footprint(b).grow(14)
-    if mode==3:
+    if mode==3 or manual_start:
         var shape=chosen if chosen>=0 else design(b)[0]
         var c=radial_hub(b) if shape in [4,9] else b.p
         if shape in [4,9] and b.id==0:c=Vector2(720+shift,496 if flanked and shape==9 else (640 if shape==9 else 606))
@@ -1098,7 +1125,7 @@ func available(b):
         r=pose(b)*r
         if not WORLD.grow(-26).encloses(r):return false
         for other in buildings():
-            if other.id!=b.id and footprint(other).grow(28).intersects(r):return false
+            if other.id!=b.id and hull(other).grow(6).intersects(r):return false
         for j in stand_count:
             if r.grow(22).has_point(stand_pos(j)):return false
         if hangar and r.intersects(Rect2(depot-Vector2(53,28),Vector2(106,56))):return false
@@ -1180,12 +1207,18 @@ func copy_hall(p):
     refresh_slots()
     cue("ramp")
 
+func hall_credit():
+    return mode==3 or buildings().size()<1+form_count()
+
 func layout_click(p):
     var b=proposal(p)
+    if mode!=3 and (not hall_credit() or b.id!=next_id or chosen>form_count() or (history<300 and chosen>=0)):
+        notice("grow","warn")
+        return
     if b.n>5 or not available(b) or (mode!=3 and b.n>3 and history<[0,0,0,0,1000,6000][b.n]):
         cue("warn")
         return
-    if mode!=3 and chosen in [4,9]:
+    if not manual_start and mode!=3 and chosen in [4,9]:
         if b.p.x<200 or b.p.x>1220:return
         for other in buildings():
             if other.id!=b.id and absf(other.p.x-b.p.x)<210+other.n*72:
@@ -1212,6 +1245,7 @@ func layout_click(p):
             if e.id==b.id:e.n=b.n
     refresh_slots()
     if chosen>=0:chosen=-1
+    if mode!=3 and not hall_credit():tool=""
     for k in gates.keys():
         if k not in slot_list():gates.erase(k)
     for a in planes.duplicate():
@@ -1311,7 +1345,7 @@ func pier_click(p):
 
 func satellite_ok(p):
     if not WORLD.grow(-26).has_point(p):return false
-    var bounds=Rect2(p-Vector2(48,72),Vector2(100,98))
+    var bounds=Rect2(p-Vector2(34,56),Vector2(68,70))
     for b in buildings():
         if bounds.intersects(hull(b).grow(12)):return false
     if hangar and bounds.grow(49).has_point(depot):return false
@@ -1325,7 +1359,7 @@ func satellite_ok(p):
         var c=bounds.get_center()
         if c.distance_to(Geometry2D.get_closest_point_to_segment(c,ab[0],ab[1]))<96:return false
     for v in graph:
-        if bounds.grow(12).has_point(v):return false
+        if bounds.grow(3).has_point(v):return false
     return ground(p)
 
 
@@ -1414,7 +1448,7 @@ func draw_buildings():
     elif tool=="layout":
         var b=proposal(hover)
         if pointer.y>182:
-            var tint=SKY if available(b) and b.n<=5 else CORAL
+            var tint=SKY if available(b) and b.n<=5 and (mode==3 or (hall_credit() and b.id==next_id)) else CORAL
             if chosen in [4,9]:
                 var c=b.p if b.id!=0 else Vector2(b.p.x,496 if flanked and chosen==9 else (640 if chosen==9 else 606))
                 for angle in ([-135,-45,45,135] if chosen==4 else [-204,-147,-90,-33,24]):line(c,c+Vector2.from_angle(deg_to_rad(angle))*101,Color(tint,.7),24)
@@ -1423,7 +1457,7 @@ func draw_buildings():
                 for row in skeleton(b.p-Vector2(0,12),chosen,b.n*72-18,40):
                     stroke(row,Color(tint,.64),18)
             else:draw_rect(footprint(b),tint,false,4)
-        for existing in buildings():plus_icon(radial_hub(existing) if design(existing)[0] in [4,9] else existing.p,18)
+        for existing in (buildings() if mode==3 else []):plus_icon(radial_hub(existing) if design(existing)[0] in [4,9] else existing.p,18)
     if tool=="bridge":
         var prop=bridge_proposal(hover)
         if not prop.is_empty():
@@ -1489,11 +1523,10 @@ func place_gate(i):
         if b.id==floori(i/100.0):n=b.n
     gates[i]=4 if mode==3 else mini(power(),maxi(n-1,0))
     if mode!=3:bridges-=1
-    if lesson==2:lesson=3
     cue("bridge",1+(i%10)*0.045)
 
 func snap(p):
-    if mode==3:return (p-Vector2(0,8)).snapped(Vector2(24,24)).clamp(WORLD.position+Vector2(24,24),WORLD.end-Vector2(24,24))+Vector2(0,8)
+    if mode==3 or manual_start:return (p-Vector2(0,8)).snapped(Vector2(24,24)).clamp(WORLD.position+Vector2(24,24),WORLD.end-Vector2(24,24))+Vector2(0,8)
     if flanked:return Vector2(clampf(round(p.x/24)*24,strip_x(0),strip_x(1)),clampf(176+round((p.y-176)/24)*24,176,464))
     return Vector2(clampf(round(p.x/STEP)*STEP,168,1272),clampf(320+round((p.y-320)/STEP)*STEP,320,464))
 func link(a,b):
@@ -1534,11 +1567,10 @@ func commit(path):
         if graph.has(a) and b in graph[a]:continue
         if [a,b] in fresh or [b,a] in fresh:continue
         fresh.append([a,b])
-    if (mode!=3 and stock<fresh.size()) or fresh.is_empty():return false
+    if (mode in [1,2] and stock<fresh.size()) or fresh.is_empty():return false
     undo.append([segments.size(),fresh.size()])
     for ab in fresh:link(ab[0],ab[1])
-    if mode!=3:stock-=fresh.size()
-    if lesson==1 and linked():lesson=2
+    if mode in [1,2]:stock-=fresh.size()
     cue("link")
     return true
 
@@ -1571,9 +1603,13 @@ func runway_drag(p):
         sketch=[p,p,false]
 
 func runway_ok():
+    if manual_start and mode!=3 and primary and tool!="runway" and (edit_strip!=1 or second or permits<=0):return false
     if sketch.size()!=3 or sketch[0].distance_to(sketch[1])<144:return false
+    if mode!=3 and sketch[0].distance_to(sketch[1])>720+168*runway:return false
     for p in [sketch[0],sketch[1]]:
         if not WORLD.grow(-26).has_point(p):return false
+    for pad in pads:
+        if Geometry2D.get_closest_point_to_segment(pad,sketch[0],sketch[1]).distance_to(pad)<55:return false
     for b in buildings():
         var box1=footprint(b).grow(24)
         if box1.has_point(sketch[0]) or box1.has_point(sketch[1]):return false
@@ -1585,10 +1621,13 @@ func runway_ok():
 func finish_strip(p):
     sketch[1]=p
     if runway_ok():
+        if manual_start and mode!=3:
+            if primary:permits-=1
+            tool=""
         axes[edit_strip]=[sketch[1],sketch[0]] if sketch[2] else [sketch[0],sketch[1]]
         if edit_strip==0:primary=true
         else:second=true
-        planes.clear()
+        if mode==3:planes.clear()
         cooldown=[0.0,0.0]
         pending=0
         demand=.1
@@ -1605,7 +1644,106 @@ func closest_lane(p):
     for v in graph:
         if best==null or v.distance_squared_to(p)<best.distance_squared_to(p):best=v
     return best
+# Find every physical contact between the pavement and the drawn graph.
+func apron_docks(g):
+    var docks={}
+    if g>=REMOTE:
+        var feed=feeder()
+        if feed!=null:docks[feed]=0.0
+        return docks
+    var owner=gate_owner(g)
+    var stop=slot_pos(g)
+    for b in buildings():
+        if b.id!=owner:continue
+        var inv=pose(b).affine_inverse()
+        var radial_shape=design(b)[0] in [4,9]
+        var hw=72*b.n*span(b)+13
+        var top=147 if design(b)[0]>0 else 103
+        var slab=Rect2(b.p-Vector2(hw,top),Vector2(hw*2,top))
+        for v in graph:
+            var q=inv*v
+            if radial_shape:
+                var d=q-pivot(b)
+                if d.length()>arm_length(b)+91 or d.y>absf(d.x)*1.2:continue
+            elif q.y>b.p.y-28 or not slab.grow(20).has_point(q):continue
+            docks[v]=v.distance_to(stop)
+        break
+    if docks.is_empty() and mouths.has(g):
+        var near=closest_lane(mouths[g])
+        if near!=null and near.distance_to(mouths[g])<=60:docks[near]=near.distance_to(stop)
+    return docks
+
+# Multi-source shortest paths. Occupied segments are costly but remain usable.
+func taxi_route(g,r,leaving,origin=null,ignore=-1):
+    var costs={}
+    var prev={}
+    var pending_nodes=[]
+    var exits={}
+    var docks=apron_docks(g)
+    var ab=axis(r)
+    var aim=entry(r,leaving)
+    var traffic={}
+    for plane in planes:
+        if plane.id==ignore or plane.phase not in ["in","out","park","queue"]:continue
+        for v in graph:
+            if v.distance_squared_to(plane.p)<46*46:traffic[v]=600.0
+    for v in graph:
+        var runway_point=Geometry2D.get_closest_point_to_segment(v,ab[0],ab[1])
+        if v.distance_to(runway_point)<=30:
+            exits[v]=runway_point.distance_to(aim)*.35+v.distance_to(runway_point)
+    if exits.is_empty() or docks.is_empty():return []
+    var starts=docks if leaving else exits
+    var goals=exits if leaving else docks
+    if origin!=null:starts={origin:0.0}
+    for v in starts:
+        costs[v]=starts[v]+traffic.get(v,0.0)
+        pending_nodes.append(v)
+    var best=null
+    var score=INF
+    var head=0
+    while head<pending_nodes.size():
+        var v=pending_nodes[head]
+        head+=1
+        if costs[v]>=score:continue
+        if goals.has(v) and costs[v]+goals[v]<score:
+            best=v
+            score=costs[v]+goals[v]
+        for u in graph[v]:
+            var price=costs[v]+v.distance_to(u)+traffic.get(u,0.0)
+            if price>=costs.get(u,INF) or price>=score:continue
+            costs[u]=price
+            prev[u]=v
+            pending_nodes.append(u)
+    if best==null:return []
+    var path=[best]
+    while prev.has(path[-1]):path.append(prev[path[-1]])
+    if not leaving:path.reverse()
+    if leaving or origin==null:
+        var runway_point=Geometry2D.get_closest_point_to_segment(path[0],ab[0],ab[1])
+        path.push_front(runway_point)
+    return path
+
+func taxi_final(g,reverse=false):
+    var path=gate_path(g,reverse)
+    if manual_start and path.size()==2 and g<REMOTE:
+        path.remove_at(1 if reverse else 0)
+    return path
+
+func divert(a):
+    if not manual_start or a.phase not in ["in","out"] or a.path.is_empty():return
+    var start=closest_lane(a.p)
+    if start==null or start.distance_to(a.p)>24 or not graph.has(a.path[0]):return
+    var leaving=a.phase=="out"
+    var path=taxi_route(a.g,a.r,leaving,start,a.id)
+    if path.is_empty():return
+    if leaving:
+        path.reverse()
+        a.lineup=path.pop_back()
+    else:path+=taxi_final(a.g)+[slot_pos(a.g)]
+    if path.size()>1 and path[1]!=a.path[0]:a.path=path
+
 func custom_route(g,r,leaving):
+    if manual_start:return taxi_route(g,r,leaving)
     var end=entry(r,leaving)
     var first=closest_lane(end)
     if first==null:return []
@@ -1621,7 +1759,7 @@ func draw_axes():
         if not strip_on(r):continue
         var ab=axis(r)
         var v=ab[1]-ab[0]
-        for leaving in [true,false]:
+        for leaving in ([] if manual_start else [true,false]):
             var origin=entry(r,leaving)
             var join=closest_lane(origin)
             if join!=null:
@@ -1722,7 +1860,7 @@ func access_pt(g):
     var best=null
     var md=1e6
     for v in graph:
-        if v.y<(spine_y() if flanked else 368):continue
+        if not manual_start and v.y<(spine_y() if flanked else 368):continue
         var ds=v.distance_to(q)
         if ds<md:
             md=ds
@@ -1749,6 +1887,11 @@ func linked():
     if not primary and not second:return false
     if buildings().is_empty() or slot_list().is_empty():return false
     var k=slot_list()[0]
+    if manual_start:
+        for g in (gates.keys() if not gates.is_empty() else slot_list()):
+            for r in 2:
+                if strip_on(r) and not taxi_route(g,r,false).is_empty():return true
+        return false
     if custom_air():
         for r in 2:
             if strip_on(r) and (custom_route(k,r,false).is_empty() or custom_route(k,r,true).is_empty()):return false
@@ -1778,11 +1921,12 @@ func remote_free():
         if not reserved and not spur(i).is_empty():return REMOTE+i
     return -1
 
-func slot_free(size):
+func slot_free(size,r=-1):
     var pick=-1
     var clearance=-1.0
     for g in gates:
         if gates[g]<size or gate_busy(g):continue
+        if manual_start and r>=0 and taxi_route(g,r,false).is_empty():continue
         if pick>=0 and not supplemental(pick) and supplemental(g):continue
         if pick>=0 and supplemental(pick) and not supplemental(g):pick=-1
         var dist=1e7
@@ -1844,7 +1988,7 @@ func feeder():
         if seen.has(v):continue
         seen[v]=true
         if (flanked and (v.x==strip_x(0) or v.x==strip_x(1))) or (not flanked and v.y==320):reaches_runway=true
-        if v.y>=(spine_y() if flanked else 368) and (best==null or v.distance_squared_to(target)<best.distance_squared_to(target)):best=v
+        if (manual_start or v.y>=(spine_y() if flanked else 368)) and (best==null or v.distance_squared_to(target)<best.distance_squared_to(target)):best=v
         for u in graph[v]:
             if not seen.has(u):todo.append(u)
     return best if reaches_runway else null
@@ -1894,20 +2038,24 @@ func backlog():
     return total
 
 func new_plane(r):
-    var i=slot_free(0)
-    if i<0 and backlog()>=4:return false
     for b in planes:
         if b.r==r and b.phase in ["land","fly"]:return false
+    var i=slot_free(0,r)
+    if i<0 and backlog()>=4:return false
     var mx=0
     for g in gates:
         if not gate_busy(g):mx=maxi(mx,gates[g])
     var size=mini(mx,[0,2,4][runway])
     if spawn_id%4==3:size=0
     if mode==3:size=spawn_id%5 if i>=0 else 0
-    i=slot_free(size)
+    i=slot_free(size,r)
     var rt=route(i,false) if i>=0 else ([ports()[-1]] if not ports().is_empty() else [])
     if flanked:rt=side_route(i,r,false)
     if custom_air():rt=custom_route(i if i>=0 else slot_list()[0],r,false)
+    if manual_start and i<0:
+        for g in gates:
+            rt=taxi_route(g,r,false)
+            if not rt.is_empty():break
     if rt.is_empty():return false
     spawn_id+=1
     var y=320.0-r*120
@@ -1934,6 +2082,7 @@ func move_to(a,delta,velocity):
             if b.id==a.id or b.phase in ["load","wait","unload","fly","land","lineup","queue"]:continue
             if next.distance_to(b.p)<32+2*(a.size+b.size) and next.distance_to(b.p)<p.distance_to(b.p) and a.id>b.id:
                 a.block+=delta
+                if a.block>=.5 and int(a.block*2)!=int((a.block-delta)*2):divert(a)
                 return false
     a.block=0.0
     if p!=target:a.dir=lerp_angle(a.dir,(target-p).angle(),minf(delta*9,1.0))
@@ -1943,17 +2092,18 @@ func move_to(a,delta,velocity):
 
 func depart(a):
     var runway_id=1 if second and (not primary or cooldown[1]<cooldown[0]) else 0
+    if manual_start:runway_id=a.r
     if flanked and primary and second:runway_id=int(a.p.x>720)
     var rt=side_route(a.g,runway_id,true) if flanked else route(a.g,true)
     if custom_air():rt=custom_route(a.g,runway_id,true)
     if rt.is_empty():return
     rt.reverse()
-    rt=gate_path(a.g,true)+rt
+    rt=taxi_final(a.g,true)+rt
     a.path=rt
     a.phase="out"
     a.dir=PI*1.5
     a.r=runway_id
-    a.path.pop_back()
+    a.lineup=a.path.pop_back()
     if not custom_air() and not flanked and not a.path.is_empty() and a.path[-1].y<364:a.path.pop_back()
     cue("wheel")
 
@@ -1967,10 +2117,13 @@ func tick(a,delta):
             if move_to(a,delta,174):
                 if a.g<0:
                     a.phase="queue"
-                    a.path=[Vector2(a.rt[0].x,spine_y() if flanked else 416)]
+                    a.path=[] if manual_start else [Vector2(a.rt[0].x,spine_y() if flanked else 416)]
                 else:
                     a.path=a.rt.duplicate()
-                    a.path.append_array(gate_path(a.g))
+                    if manual_start:
+                        var updated=taxi_route(a.g,a.r,false,null,a.id)
+                        if not updated.is_empty():a.path=updated
+                    a.path.append_array(taxi_final(a.g))
                     a.path.append(slot_pos(a.g))
                     a.phase="in"
         "queue":
@@ -1978,6 +2131,7 @@ func tick(a,delta):
             for b in planes:
                 if b.id<a.id and b.g<0:count+=1
             var q=Vector2(a.rt[0].x-180+count*48,416)
+            if manual_start:q=a.rt[0]
             if flanked:q=Vector2(strip_x(a.r)+(185-count*42)*(1 if a.r==0 else -1),spine_y())
             if not a.path.is_empty():
                 move_to(a,delta,65)
@@ -1986,10 +2140,12 @@ func tick(a,delta):
                 a.dir=lerp_angle(a.dir,PI,delta*7)
                 if a.p==q:a.block+=delta
                 else:a.block=0.0
-                var free=slot_free(a.size)
+                var free=slot_free(a.size,a.r)
                 if count==0 and free>=0:
+                    var path=taxi_route(free,a.r,false,null,a.id) if manual_start else [access_pt(free)]
+                    if path.is_empty():return
                     a.g=free
-                    a.path=[access_pt(free)]+gate_path(free)+[slot_pos(free)]
+                    a.path=path+taxi_final(free)+[slot_pos(free)]
                     a.phase="in"
                     a.block=0.0
         "in":
@@ -2039,7 +2195,7 @@ func tick(a,delta):
                 cooldown[a.r]=8
                 if a.r and not flanked:cooldown[0]=3.5
                 a.phase="lineup"
-                if custom_air():a.path=[entry(a.r,true)]
+                if custom_air():a.path=[a.get("lineup",entry(a.r,true))]
                 else:a.path=[Vector2(strip_x(a.r),176)] if flanked else [Vector2(ports()[0].x,320-120*a.r)]
         "lineup":
             if move_to(a,delta,82):
@@ -2066,7 +2222,7 @@ func simulate(delta):
         day-=720
         days+=1
         daily=0
-        if mode!=3:stock+=12
+        if mode in [1,2]:stock+=12
         if parked>0:parked-=1
         notice("sun","day")
     demand-=delta
@@ -2104,11 +2260,12 @@ func save_run():
     if plan in [0,3]:rail_close(false)
     if tool=="geometry":cancel_edit()
     if (screen!="play" and not (screen=="prefs" and return_to=="play")) or lesson!=0:return
+    if manual_start and not primary and not second and buildings().is_empty() and wings.is_empty() and segments.is_empty() and pads.is_empty() and not hangar and rail_nodes.is_empty() and not true in transit and history==0 and not FileAccess.file_exists(savefile):return
     if check:savefile="user://verify-only.save"
     var f=FileAccess.open(savefile,FileAccess.WRITE)
     if not f:return
     var data={}
-    for key in "site mode manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed".split(" "):
+    for key in "site mode manual_start manual manual_seq hubs rail_nodes tracks transferred station_seq roads angles lengths branches stages axes lose flanked previous_grid designs pads depot extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift terminal facade styled hangar stored parked stand_count bridges stock permits piers pier renew segments gates planes cooldown demand pending spawn_id undo speed".split(" "):
         data[key]=get(key)
     f.store_var(data)
     f.close()
@@ -2264,6 +2421,14 @@ func activate(key):
                 notice(SERVICES[plan],"ramp")
                 plan=-1
             else:cue("warn")
+        "leave":
+            save_run()
+            screen="leave"
+        "return_game":screen="play"
+        "return_map":
+            var prior_city=city
+            home()
+            map_page(prior_city)
         "home":
             save_run()
             home()
@@ -2283,9 +2448,11 @@ func activate(key):
             window(false)
             options()
         "lesson":
-            set_site(2)
+            empty_field()
+            set_site(0)
             mode=0
-            begin(true)
+            screen="guide"
+            lesson=1
         "resume":load_run()
         "settings":
             return_to=screen
@@ -2305,7 +2472,6 @@ func activate(key):
         "dice":set_site(city*5+randi_range(0,4))
         "begin":
             begin()
-            save_run()
         "reset":begin()
         "ready":
             if not primary and not second:
@@ -2314,16 +2480,14 @@ func activate(key):
             if slot_list().is_empty():
                 notice("grow","warn")
                 return
-            if lesson==1:
-                plan_roads()
-                tool="bridge"
-                return
-            if lesson==2:
-                place_gate(0)
-                place_gate(1)
-                tool=""
-                return
-            if not linked():plan_roads()
+            if manual_start:
+                if not linked():
+                    notice("taxi","warn")
+                    return
+                if gates.is_empty():
+                    notice("bridge","warn")
+                    return
+            elif not linked():plan_roads()
             if gates.is_empty():
                 for k in slot_list().slice(0,2):place_gate(k)
             if not linked():notice("taxi","warn")
@@ -2341,17 +2505,11 @@ func activate(key):
                 notice("locked","warn")
                 return
             tool="" if tool==key else key
-        "grow":
-            if terminal<5 and (mode==3 or terminal<3 or history>=[0,0,0,1000,6000][terminal]):
-                if mode==3:shift=minf(shift,368-(terminal+1)*72)
-                if shift+72*(terminal+1)>383:
-                    notice("locked","warn")
-                    return
-                terminal+=1
-                tool="bridge"
-                cue("ramp")
-            else:notice("locked","warn")
+        "grow":activate("layout")
         "strip":
+            if mode!=3 and primary and (second or permits<=0):
+                notice("runway","warn")
+                return
             paused=true
             tool="" if tool=="strip" else "strip"
         "pad","depot":
@@ -2362,22 +2520,17 @@ func activate(key):
             else:notice("locked","warn")
         "hangar":
             if (history>=300 or mode==3) and not hangar:
-                if not linked():plan_roads()
+                if not manual_start and not linked():plan_roads()
                 if not linked() or feeder()==null:
                     notice("taxi","warn")
                     return
                 hangar=true
                 cue("ramp")
             else:notice("locked","warn")
-        "catalog":
-            if mode!=3 and history<300:
-                notice("locked","warn")
-                return
-            tool="layout"
-            chosen=0
-            paused=true
-            if mode==3 or renew>0:start_edit()
         "layout","pier":
+            if key=="layout" and not hall_credit():
+                notice("grow","warn")
+                return
             mirror_pick=false
             chosen=-1
             if key=="pier" and mode!=3 and piers<1 and wings.is_empty():
@@ -2387,7 +2540,7 @@ func activate(key):
             paused=true
         "runway":
             if mode==3 and not primary:
-                primary=true
+                tool="strip"
                 tool=""
                 cue("ramp")
                 return
@@ -2395,31 +2548,34 @@ func activate(key):
             else:notice("locked","warn")
         "extend":
             if runway<2 and (mode==3 or permits>0):
+                if manual_start and mode!=3:
+                    var prior_axis=axis(0)
+                    var offset=(prior_axis[1]-prior_axis[0]).normalized()*84
+                    sketch=[prior_axis[0]-offset,prior_axis[1]+offset,false]
+                    edit_strip=0
+                    runway+=1
+                    var ok=runway_ok()
+                    runway-=1
+                    sketch=[]
+                    edit_strip=-1
+                    if not ok:
+                        notice("runway","warn")
+                        return
+                    axes[0]=[prior_axis[0]-offset,prior_axis[1]+offset]
                 if mode!=3:permits-=1
                 runway+=1
                 cue("ramp")
             tool=""
         "parallel":
+            if manual_start and not second and permits>0:
+                activate("strip")
+                return
             if not second and (mode==3 or permits>0):
                 second=true
                 if mode!=3:permits-=1
                 cue("ramp")
             tool=""
-        "renew":
-            if terminal==0:return
-            if mode==3:
-                styled=(styled+1)%10
-                facade=int(styled>0)
-                cue('reward')
-            elif renew>0:
-                renew-=1
-                facade+=1
-                terminal=mini(mini(5,floori((383-shift)/72.0)),maxi(terminal,power()+1))
-                styled=form_count()
-                cue("reward")
-            elif form_count()>0 and mode!=1:
-                styled=(styled+1)%(form_count()+1)
-            else:notice("locked","warn")
+        "renew":activate("geometry")
 
 func remove_road():
     if undo.is_empty() or mode==1:
@@ -2431,7 +2587,7 @@ func remove_road():
     var old=segments.slice(0,item[0])
     graph={}
     segments=[]
-    if mode!=3:stock+=item[1]
+    if mode in [1,2]:stock+=item[1]
     for ab in old:link(ab[0],ab[1])
     if hangar and mode!=3 and feeder()==null:
         graph=old_graph
@@ -2553,7 +2709,7 @@ func erase_at(p,preview):
         graph={}
         undo=[]
         for e in keep:link(e[0],e[1])
-        if mode!=3:stock+=1
+        if mode in [1,2]:stock+=1
         paused=true
         cue("undo")
         return
@@ -2606,7 +2762,7 @@ func press(p):
             if valid_site(q):pick=q
             else:cue("warn")
         return
-    if tool=="geometry" and absf(p.y-828)<35 and p.x>476 and p.x<964:
+    if mode==3 and tool=="geometry" and absf(p.y-828)<35 and p.x>476 and p.x<964:
         gesture=11
         twist(p)
         return
@@ -2646,18 +2802,6 @@ func press(p):
     if tool=='erase':
         unbuild(p)
         return
-    if lesson==1:
-        plan_roads()
-        tool="bridge"
-        return
-    if lesson==2:
-        place_gate(0)
-        place_gate(1)
-        tool=""
-        return
-    if lesson==3:
-        activate("ready")
-        return
     for k in custom:
         if p.distance_to(custom[k])<19:
             place_gate(k)
@@ -2675,7 +2819,7 @@ func press(p):
                 elif tool!="erase":
                     place_gate(i)
                 return
-    if (tool=="taxi" or tool=="") and (mode==3 or (p.y>(145 if flanked else 284) and p.y<482)):
+    if (tool=="taxi" or (not manual_start and tool=="")) and (manual_start or mode==3 or (p.y>(145 if flanked else 284) and p.y<482)):
         drag=true
         drag_from=snap(p)
         draw_path=[drag_from]
@@ -2766,7 +2910,7 @@ func touch_input(e):
     var prev=fingers[e.index]
     fingers[e.index]=e.position
     if pinching:
-        if fingers.size()==2:
+        if screen!="guide" and fingers.size()==2:
             var pair=fingers.values()
             var center=(pair[0]+pair[1])*.5
             move_view(center,pair[0].distance_to(pair[1])/maxf(old[0].distance_to(old[1]),1),center-(old[0]+old[1])*.5)
@@ -2820,10 +2964,12 @@ func _input(event):
             if tool=="geometry":
                 cancel_edit()
                 return
-            if screen=="prefs":activate("back")
+            if screen=="leave":activate("return_game")
+            elif screen=="prefs":activate("back")
             elif screen=="modes":screen="map"
             elif plan>=0:activate("cancel")
             elif screen=="play" and tool!="":tool=""
+            elif screen=="play" and not lose:activate("leave")
             elif screen!="home":activate("home")
         if screen=="play" and not lose and plan<0 and tool!="geometry":
             if event.keycode==KEY_SPACE:activate("ready" if paused else "pause")
@@ -2853,6 +2999,7 @@ func _input(event):
             gesture_start=event.position
             hover=world_pos(event.position)
             press(event.position)
+        elif screen=="guide":guide_release(gesture_start,event.position)
         elif rail_src>=0:rail_release(event.position)
         elif hold_id!="":end_road()
         elif pier_origin!=Vector2.INF:
@@ -2872,7 +3019,7 @@ func _input(event):
         elif drag:
             drag=false
             var end=snap(world_pos(event.position))
-            if end==drag_from and segments.is_empty():plan_roads()
+            if not manual_start and end==drag_from and segments.is_empty():plan_roads()
             elif not commit(subdivide(drag_from,end)):notice("taxi","warn")
             draw_path=[]
 
@@ -3038,12 +3185,15 @@ func icon(tag,p,c,sz=1.0):
             stroke([Vector2(-11,10),Vector2(-11,-2),Vector2(7,-10),Vector2(12,-5)],c,5)
             rect(-16,8,10,5,c)
             disk(Vector2(12,-5),4,c)
-        "grow","pier":
+        "grow":
+            rect(-15,-6,20,18,c)
+            rect(-11,-2,4,5,LIGHT if c==INK else INK)
+            rect(-4,-2,4,5,LIGHT if c==INK else INK)
+            line(Vector2(11,-15),Vector2(11,-3),c,3)
+            line(Vector2(5,-9),Vector2(17,-9),c,3)
+        "pier":
             rect(-15,3,30,9,c)
             for i in [-1,1]:rect(i*10-3,-9,6,13,c)
-            if tag=="grow":
-                line(Vector2(0,-15),Vector2(0,-3),c,2.5)
-                line(Vector2(-6,-9),Vector2(6,-9),c,2.5)
         "hangar":
             stroke([Vector2(-13,11),Vector2(-13,-5),Vector2(0,-13),Vector2(13,-5),Vector2(13,11)],c,3)
             rect(-8,0,16,11,c)
@@ -3379,7 +3529,7 @@ func apron_surface():
             pts2=xf*racetrack(b.p.x-hw,b.p.y-top,hw*2,top+2,12)
         var mouth=xf*(center+Vector2(0,-(arm_length(b)+60 if radial_shape else 96)))
         var dock=closest_lane(mouth)
-        if dock!=null:
+        if dock!=null and (not manual_start or dock.distance_to(mouth)<=60):
             line(mouth,dock,edge,34)
             line(mouth,dock,slab,30)
         if pts2.size()>3:
@@ -3846,7 +3996,7 @@ func field():
             dashed(Vector2(e[0],e[1]),Vector2(e[2],e[3]),Color("97a2a4"),6,9)
     if draw_path.size()>=2:stroke(draw_path,CORAL,6)
     if custom_air():draw_axes()
-    elif mode==3 and tool=="strip":draw_axes()
+    elif tool=="strip":draw_axes()
     elif flanked:draw_flanks()
     elif primary:runway_draw(320)
     apron_draw()
@@ -3912,7 +4062,7 @@ func hud():
         button(Vector2(752,451),"reset",43,true)
         return
     if international():icon("star",Vector2(180,59),HONEY,1.3)
-    button(Vector2(61,60),"home",26)
+    button(Vector2(61,60),"back",26,false,"leave")
     button(Vector2(125,60),"settings",26)
     var state="ready" if paused else "pause"
     button(Vector2(1375,60),state,32,paused)
@@ -3936,22 +4086,24 @@ func hud():
     for i in tools.size():
         var key=tools[i]
         var q=Vector2(720+(i-4)*78,BOTTOM)
-        var locked=(key=="pier" and (piers==0 and wings.is_empty())) or (key=="runway" and permits==0) or (key=="hangar" and history<300) or (key=="renew" and renew<=0) or (key=="erase" and mode==1)
+        var locked=(key=="pier" and (piers==0 and wings.is_empty())) or (key=="runway" and permits==0 and primary) or (key=="hangar" and history<300) or (key=="renew" and renew<=0) or (key=="erase" and mode==1)
         var action="layout" if key=="grow" else key
-        if mode==3 and key=="runway":action="strip"
-        if mode==3 and key=="apron":action="pad"
+        if (mode==3 or (manual_start and not primary)) and key=="runway":action="strip"
+        if (mode==3 or manual_start) and key=="apron":action="pad"
         if mode==3 and key=="hangar":action="depot"
         if key=="renew":action="geometry"
-        button(q,key,28,tool==action,action,locked and mode!=3)
-        if mode==3:continue
-        if key=="taxi" or key=="bridge":
-            var n=stock if key=="taxi" else bridges
-            var count=50 if key=="taxi" else 10
-            for j in mini(count,n):
-                var ang=TAU*j/count-PI*0.5
-                disk(q+Vector2.from_angle(ang)*34,1.35 if count==50 else 2.8,INK)
-        if (key=="renew" and renew>0) or (key=="runway" and permits>0) or (key=="pier" and piers>0):
-            disk(q+Vector2(20,-20),6,HONEY)
+        if key=="grow":locked=not hall_credit()
+        if key=="apron":locked=stand_count>=6
+        if key=="runway" and primary and second and runway>=2:locked=true
+        if key=="bridge":locked=bridges<1
+        if key=="taxi":locked=mode in [1,2] and stock<=0
+        if key=="renew":locked=renew<=0 or buildings().is_empty()
+        var available_now=mode==3 or not locked
+        if tool==action:ring(q,34,CORAL,4)
+        disk(q+Vector2(0,3),29,SHADE)
+        disk(q,28,Color(INK,.92) if available_now else LIGHT)
+        icon(key,q,LIGHT if available_now else INK)
+        hits.append([q,32,action])
     if mode==3 and tool=="layout" and chosen<0:
         for b in buildings():
             if design(b)[0]==9:
@@ -3959,9 +4111,9 @@ func hud():
                     disk(camera()*arm_pos(b,i),11,HONEY)
                     disk(camera()*arm_pos(b,i),5,LIGHT)
     if tool=="layout":
-        picker()
+        if mode==3 or history>=300:picker()
         if mode==3:button(Vector2(1210,151),"mirror",31,mirror_pick,"mirror")
-        button(Vector2(225,151),"reset",30,false,"geometry",mode!=3 and renew==0)
+
     if tool=="pier":
         sat_controls()
         for i in 3:
@@ -3974,38 +4126,25 @@ func hud():
         var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
         draw_rect(camera()*Rect2(q-size/2,size),SKY if support_ok(q) else CORAL,false,3)
     if tool=="runway":
-        if not second and not flanked:
+        if not manual_start and not second and not flanked:
             box(360,178,720,44,5,Color(0.15,0.22,0.29,0.16))
             dashed(Vector2(390,200),Vector2(1050,200),INK,2.5,15)
         button(Vector2(758,752),"extend",29,false,"",runway>=2)
         button(Vector2(836,752),"parallel",29,false,"",second)
-    if mode==3 and buildings().is_empty():ring(Vector2(564,BOTTOM),32,CORAL,3)
-    if mode==3 and not primary:ring(Vector2(798,BOTTOM),32,CORAL,3)
-    if mode==3:
-        icon('creative',Vector2(720,57),INK)
-    else:
-        var goal=10 if daily<10 else 5
-        var prog=daily if daily<10 else daily%5
-        box(604,31,232,51,25,LIGHT)
-        icon("plane",Vector2(633,57),INK,0.91)
-        for i in goal:
-            disk(Vector2(659+float(i)*119/(goal-1),57),4.5,SKY if i<prog else SAND)
-        icon("bridge",Vector2(810,57),INK,0.7)
-        var j=form_count()
-        var start=0 if j==0 else MILES[j-1]
-        var end=MILES[mini(j,8)]
-        ring(Vector2(633,57),18,CORAL,2.7,clampf(float(history-start)/maxi(end-start,1),0.006,1))
+    if manual_start and paused:
+        var next=798 if not primary and not second else (564 if buildings().is_empty() else (408 if segments.is_empty() else (486 if gates.is_empty() else 0)))
+        if next:ring(Vector2(next,BOTTOM),34+2*sin(t*4),CORAL,3)
+    elif mode==3:
+        if buildings().is_empty():ring(Vector2(564,BOTTOM),32,CORAL,3)
+        if not primary:ring(Vector2(798,BOTTOM),32,CORAL,3)
+    box(655,14,130,84,28,LIGHT)
+    icon("plane",Vector2(720,38),INK,1.05)
+    label(Vector2(720,73),str(history),26)
     if pending>0:
         for k in mini(8,pending):icon("plane",Vector2(44+k*25,324),CORAL,0.59)
     if flash_timer>0:
         disk(Vector2(720,125),24,LIGHT)
         icon(flash,Vector2(720,125),CORAL,0.9)
-    if lesson>0:
-        var point=[Vector2.ZERO,Vector2(384,416),Vector2(684,504),Vector2(1375,60)][lesson]
-        var f=fposmod(t*0.65,1.0)
-        if lesson==1:point.x+=f*672
-        ring(point,20+12*f,CORAL,3.4)
-        icon("lesson",point+Vector2(6,14),INK,1.35)
 
 func atlas():
     draw_texture(maptex,Vector2.ZERO)
@@ -4105,6 +4244,63 @@ func preferences():
         areas.append([Rect2(715,y-33,350,66),["wide","resolution","language","audio"][i]])
     button(Vector2(720,790),"exit",28)
 
+const GUIDE_TOOLS=["runway","grow","taxi","bridge","apron"]
+
+func guide_target():
+    match lesson:
+        1:return [Vector2(360,320),Vector2(1080,320)]
+        2:return [Vector2(720,570)]
+        3:return [Vector2(720,320),Vector2(720,464)]
+        4:return [slot_pos(slot_list()[0])]
+        5:return [Vector2(948,492)]
+    return []
+
+func guide_release(a,b):
+    var pts=guide_target()
+    if pts.is_empty():return
+    if a.distance_to(pts[0])>55 or b.distance_to(pts[-1])>55:return
+    match lesson:
+        1:
+            runway_drag(pts[0])
+            finish_strip(pts[1])
+            if not primary:return
+        2:
+            layout_click(pts[0])
+            if buildings().is_empty():return
+        3:
+            if not commit(subdivide(pts[0],pts[1])):return
+        4:
+            bridge_click(pts[0])
+            if gates.is_empty():return
+        5:
+            tool="pad"
+            support_click(pts[0])
+            tool=""
+            if pads.is_empty():return
+    lesson+=1
+    cue("ping")
+
+func guide_draw():
+    field()
+    button(Vector2(61,60),"back",28,false,"home")
+    for i in GUIDE_TOOLS.size():
+        var q=Vector2(544+88*i,812)
+        disk(q,32,CORAL if lesson==i+1 else (INK if lesson>i else LIGHT))
+        icon(GUIDE_TOOLS[i],q,LIGHT if lesson>=i+1 else GRAY)
+    var pts=guide_target()
+    if pts.is_empty():
+        aircraft(slot_pos(slot_list()[0]),PI/2,.74,LIGHT)
+        button(Vector2(1330,90),"confirm",44,true,"home")
+        return
+    var f=fposmod(t*.6,1.0)
+    if pts.size()==2:
+        dashed(pts[0],pts[1],SKY,4,12)
+        disk(pts[1],10,SKY)
+    ring(pts[0],22+9*f,CORAL,4)
+    var hand=pts[0].lerp(pts[-1],smoothstep(.1,.85,f))
+    disk(hand,8,CORAL)
+    icon("lesson",hand+Vector2(7,16),INK,1.5)
+
 func _draw():
     hits.clear()
     areas.clear()
@@ -4134,6 +4330,11 @@ func _draw():
                 icon(MODES[i],q,LIGHT if mode==i else col,3)
                 hits.append([q,105,"mode"+str(i)])
             button(Vector2(720,704),"begin",52,true)
+        "leave":
+            choice(368,["返回地图","Map selection"][lang],"return_map")
+            choice(450,["继续","Continue"][lang],"return_game",true)
+            choice(532,["返回主菜单","Main menu"][lang],"home")
+        "guide":guide_draw()
         "play":
             if plan in [1,2]:marine()
             else:field()
@@ -4166,6 +4367,17 @@ func test_click(p):
     ev.pressed=false
     _input(ev)
 
+func legacy_fixture():
+    fresh()
+    reset()
+    if site==5:
+        axes[0]=[Vector2(222,130),Vector2(222,760)]
+        axes[1]=[Vector2(1350,130),Vector2(1350,760)]
+    screen="play"
+    paused=true
+    tool="taxi"
+    cue("day")
+
 func test_run():
     await get_tree().process_frame
     await shot("home")
@@ -4190,7 +4402,96 @@ func test_run():
     print("NEW ",screen," ",mode," ",history)
     assert(screen=="play")
     assert(mode==3 and history==0)
+    assert(not primary and buildings().is_empty() and stand_count==0)
+    home()
+    var prior_file=savefile
+    activate("lesson")
+    await shot("lesson")
+    for step in 5:
+        var pts=guide_target()
+        test_drag(pts[0],pts[-1])
+        assert(lesson==step+2)
+    assert(screen=="guide" and savefile==prior_file and history==0)
+    activate("home")
+    for variant in 4:
+        mode=variant
+        begin()
+        activate("ready")
+        assert(paused and not primary and buildings().is_empty() and stand_count==0 and segments.is_empty() and gates.is_empty())
+        activate("strip")
+        test_drag(Vector2(360,320),Vector2(1080,320))
+        assert(primary)
+        activate("layout")
+        layout_click(Vector2(720,570))
+        assert(buildings().size()==1)
+        activate("pad")
+        support_click(Vector2(948,492))
+        assert(stand_count==1)
+        activate("taxi")
+        test_drag(Vector2(720,320),Vector2(720,464))
+        assert(linked())
+        activate("ready")
+        assert(paused and gates.is_empty())
+        activate("bridge")
+        bridge_click(slot_pos(slot_list()[0]))
+        activate("ready")
+        assert(not paused)
+        for step in 1400:simulate(.05)
+        assert(history>0)
+        save_run()
+        load_run()
+        assert(manual_start and linked() and gates.size()==1)
     mode=0
+    begin()
+    activate("strip")
+    test_drag(Vector2(144,320),Vector2(1104,320))
+    assert(not primary)
+    test_drag(Vector2(360,320),Vector2(1080,320))
+    activate("strip")
+    assert(tool!="strip" and not second)
+    layout_click(Vector2(720,570))
+    layout_click(Vector2(720,570))
+    layout_click(Vector2(900,570))
+    activate("geometry")
+    assert(tool!="geometry" and buildings().size()==1 and buildings()[0].n==1 and not hall_credit())
+    assert(commit(subdivide(Vector2(672,320),Vector2(672,464))))
+    assert(commit(subdivide(Vector2(768,320),Vector2(768,464))))
+    var gate=slot_list()[0]
+    var first_lane=taxi_route(gate,0,false)
+    assert(first_lane.size()>=6)
+    planes=[{"id":5,"phase":"out","p":first_lane[3]}]
+    var detour=taxi_route(gate,0,false)
+    assert(detour.size()>=6 and first_lane[3] not in detour and detour[-1]!=first_lane[-1])
+    planes=[]
+    assert(commit(subdivide(Vector2(48,200),Vector2(1392,200))))
+    assert(stock==50)
+    daily=99
+    history=299
+    reward()
+    assert(piers==1 and permits==1)
+    activate("runway")
+    activate("extend")
+    assert(runway==1 and permits==0 and axis(0)[0].distance_to(axis(0)[1])==888)
+    pier_click(Vector2(492,550))
+    assert(wings.size()==1 and wings[0].owner==-1 and piers==0)
+    assert(hall_credit() and renew==1)
+    layout_click(Vector2(900,570))
+    assert(buildings().size()==2 and not hall_credit())
+    activate("geometry")
+    finish_edit()
+    assert(renew==0 and designs.has(1))
+    activate("leave")
+    assert(screen=="leave")
+    await shot("leave")
+    activate("return_game")
+    assert(screen=="play" and history==300)
+    activate("leave")
+    activate("return_map")
+    assert(screen=="map")
+    print("QUOTAS MENU AND DETOUR OK")
+    print("GUIDE AND FOUR STARTS OK")
+    mode=0
+    legacy_fixture()
     plan_roads()
     tool="erase"
     hover=Vector2(396,416)
@@ -4208,14 +4509,13 @@ func test_run():
         await shot("city"+str(j))
     for k in 15:
         set_site(k)
-        begin()
+        legacy_fixture()
         assert(bridges==10 and stock==50)
         activate("ready")
-        assert(linked() and stock==10 and gates.size()==2)
+        assert(linked() and stock==50 and gates.size()==2)
     set_site(0)
-    begin(true)
-    await shot("lesson")
-    for k in 3:press(Vector2(120,222))
+    legacy_fixture()
+    activate("ready")
     for k in 220:simulate(.05)
     await shot("game")
     print("FIRST ",history)
@@ -4228,9 +4528,8 @@ func test_run():
     daily=99
     reward()
     assert(renew==1 and permits==1 and piers==1)
-    activate("renew")
+    terminal=3
     activate("parallel")
-    activate("grow")
     activate("hangar")
     for i in range(2,6):place_gate(i)
     await shot("upgrade")
@@ -4240,17 +4539,16 @@ func test_run():
     assert(history==first and gates.size()==6 and linked())
     for testmode in 3:
         mode=testmode
-        begin()
+        legacy_fixture()
         activate("ready")
-        activate("grow")
-        activate("grow")
+        terminal=3
         for j in range(2,6):place_gate(j)
         for step in 72000:simulate(.05)
         print("MODE ",mode, " history ",history, " day ",days," lost ",lose," awards ",permits," jam ",block_count)
         assert(history>100 or lose)
     for m in 4:
         mode=m
-        begin()
+        legacy_fixture()
         activate("ready")
         for s in 50000:simulate(.05)
         print("SLOW ",m, " lost ",lose, " total ", history," block ",block_count)
@@ -4258,15 +4556,15 @@ func test_run():
     map_page(2)
     activate('mode3')
     await shot("creative_map")
-    begin()
+    legacy_fixture()
     activate('parallel')
     activate('extend')
     activate('extend')
     activate('hangar')
     activate('pier')
-    for i in 4:activate('grow')
+    terminal=5
     for i in 10:place_gate(i)
-    activate('renew')
+    facade=1
     plan_roads()
     commit(subdivide(Vector2(192,368),Vector2(1200,368)))
     assert(segments.size()>50 and gates.size()==10 and second and runway==2 and hangar and stock==50 and bridges==10)
@@ -4280,7 +4578,7 @@ func test_run():
     assert(not second and gates.size()==9)
     mode=0
     set_site(1)
-    begin()
+    legacy_fixture()
     history=499
     assert(not service_ok(0))
     reward()
@@ -4288,7 +4586,7 @@ func test_run():
     history=3000
     assert(not service_ok(1) and not service_ok(2) and service_ok(3))
     set_site(10)
-    begin()
+    legacy_fixture()
     history=3000
     activate("hangar")
     assert(linked() and hangar)
@@ -4324,7 +4622,7 @@ func test_run():
     save_run()
     load_run()
     assert(stored==1 and carried.min()>0 and not transit.has(false))
-    begin()
+    legacy_fixture()
     history=3000
     for e in [[432,320,432,392],[432,392,960,392],[960,320,960,392]]:
         commit(subdivide(Vector2(e[0],e[1]),Vector2(e[2],e[3])))
@@ -4337,7 +4635,7 @@ func test_run():
     assert(stored==1)
     mode=3
     set_site(0)
-    begin()
+    legacy_fixture()
     await shot("before_clear")
     press(Vector2(1032,830))
     press(Vector2(720,320))
@@ -4373,7 +4671,7 @@ func test_run():
     save_run()
     load_run()
     assert(extras.size()==2 and wings.size()==2 and custom.size()==12)
-    begin()
+    legacy_fixture()
     activate("parallel")
     activate("ready")
     unbuild(Vector2(720,320))
@@ -4381,7 +4679,7 @@ func test_run():
     for step in 1600:simulate(.05)
     print("SECOND ONLY ",history)
     assert(history>0 and not primary and second)
-    begin()
+    legacy_fixture()
     await shot("layout_start")
     press(Vector2(564,830))
     await shot("catalog")
@@ -4395,7 +4693,7 @@ func test_run():
     await shot("star")
     for step in 1800:simulate(.05)
     assert(history>0)
-    begin()
+    legacy_fixture()
     activate("depot")
     support_click(Vector2(246,666))
     activate("pad")
@@ -4404,14 +4702,14 @@ func test_run():
     assert(hangar and pads.size()==1)
     activate("ready")
     await shot("support")
-    begin()
+    legacy_fixture()
     activate("pier")
     pier_click(Vector2(648,504))
     pier_click(Vector2(602,452))
     assert(wings[0].n==2 and wing_node(wings[0],2).x==602)
     await shot("bend")
     for k in 10:
-        begin()
+        legacy_fixture()
         chosen=k
         spacing=2
         layout_click(Vector2(720,570))
@@ -4438,14 +4736,14 @@ func test_run():
     layout_click(Vector2(720,606))
     assert(not primary and not second and not flanked)
     set_site(5)
-    begin()
+    legacy_fixture()
     assert(axis(0)[0].x==axis(0)[1].x)
     activate("ready")
     for step in 1800:simulate(.05)
     print("BAOAN ",history)
     await shot("baoan")
     set_site(0)
-    begin()
+    legacy_fixture()
     activate("strip")
     runway_drag(axis(0)[1])
     finish_strip(Vector2(985,142))
@@ -4457,7 +4755,7 @@ func test_run():
     load_run()
     assert(axis(0)[1]==Vector2(985,142))
     await shot("diagonal")
-    begin()
+    legacy_fixture()
     layout_click(Vector2(360,206))
     assert(extras.size()==1)
     activate("pier")
@@ -4470,7 +4768,7 @@ func test_run():
     print("T1 T2 ",wings.size())
     assert(wings.size()==2)
     await shot("two_halls")
-    begin()
+    legacy_fixture()
     chosen=9
     spacing=2
     layout_click(Vector2(720,570))
@@ -4510,7 +4808,7 @@ func test_run():
     save_run()
     load_run()
     assert(slot_list().size()>15)
-    begin()
+    legacy_fixture()
     plan_roads()
     place_gate(0)
     place_gate(1)
@@ -4566,7 +4864,7 @@ func test_run():
     assert(transfer_delay(extra_id)==0)
     unbuild(Vector2(552,561))
     assert(transfer_delay(extra_id)==20)
-    begin()
+    legacy_fixture()
     chosen=9
     layout_click(Vector2(720,570))
     activate("bridge")
@@ -4603,7 +4901,7 @@ func test_run():
     await shot("dense")
     for n in 1100:simulate(.05)
     assert(history>0)
-    begin()
+    legacy_fixture()
     activate("metro")
     tier=1
     var testp=Vector2(360,660)
@@ -4661,7 +4959,7 @@ func test_run():
     assert(exchanges().size()==1)
     for m in 3:
         mode=m
-        begin()
+        legacy_fixture()
         place_gate(0)
         place_gate(1)
         for goal in [300,500,1000,3000,6000,100000]:
@@ -4689,7 +4987,7 @@ func test_run():
         assert(not roads.is_empty())
     mode=3
     set_site(0)
-    begin()
+    legacy_fixture()
     activate("bridge")
     await shot("five_preview")
     for i in [0,1,90,91,92]:test_click(slot_pos(i))
@@ -4698,7 +4996,7 @@ func test_run():
     for j in 1000:simulate(.05)
     assert(history>0)
     await shot("five")
-    begin()
+    legacy_fixture()
     activate("layout")
     chosen=0
     layout_click(Vector2(720,570))

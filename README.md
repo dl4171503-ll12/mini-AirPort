@@ -2,6 +2,9 @@
 
 # 迷你机场 · Mini Airport
 
+**嫌登机口太远？那你来设计吧！**<br>
+*Gate too far away? Design your own airport!*
+
 从一条短跑道和一座红瓦小楼开始，你会把第二座航站楼放在哪里？沿着原楼加长指廊，还是把两座楼的入口相对布置，让它们共用一条接驳路？
 
 **[在浏览器里玩](https://dl4171503-ll12.github.io/mini-AirPort/)**　·　[下载 Windows 和 macOS 直装包](https://github.com/dl4171503-ll12/mini-AirPort/releases/latest)

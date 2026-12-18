@@ -11,7 +11,7 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.8 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.9 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
 
 ## 廊桥优先和拥堵判定
 
@@ -44,7 +44,7 @@
 - 点保存右边的圆箭头进入位置编辑。拖动楼体移动，拖蓝色旋转柄调整朝向，拖金色端点改变指廊方向和长度。点右上角勾确认，点左上角返回撤销本次调整。编辑不消耗升级机会。
 - 同一工具也可以移动跑道、整笔滑行道、露天位、机库、廊桥和车站。指廊根部会吸附到所属航站楼，码头需沿海岸放置。移动后请检查滑行路线是否仍连通。
 - 正常和无限模式可用橡皮单独拆指廊，也可以拆航站楼。拆楼会同时拆除附属指廊和廊桥，返还相应建设额度。极限模式保留禁拆规则。
-- 星形工具用于升级，创意模式下可以调节楼体大小。普通楼伸出的指廊沿用所在楼的橙红屋顶，翻新时随该楼变成银白色。
+- 四角星只用于升级。创意模式下，点保存右侧的圆箭头，选中航站楼后拖动底部滑块调整大小。普通楼伸出的指廊沿用所在楼的橙红屋顶，翻新时随该楼变成银白色。
 - 除极限模式外，橡皮在露天位内优先删除机位，保留滑行道。正在使用的机位先停止分配，等飞机离开后再拆。
 - 存档列表每行右侧有垃圾桶。再次确认会删除这局在当前设备或浏览器中的存档和历史，其他机场、已导出文件与私有备份保留。
 
@@ -58,7 +58,7 @@
 
 ## 移动、布线和存档
 
-- 在创意模式点星形工具，拖动航站楼中央的蓝色方向手柄。点对勾确认，点取消还原。移动后检查机坪和原有滑行道的衔接。
+- 点保存右侧的圆箭头，直接拖动航站楼。点对勾确认，点取消还原。移动后检查机坪和原有滑行道的衔接。
 - 点击滑行道工具，选择波浪线或直线。波浪线沿拖动轨迹绘制，直线只连接起点和终点。每个机场会记住自己的选择。端点按光标落点绘制，贴到既有滑行道时自动接通。
 - 点击左上角设置旁边的软盘保存。看到蓝圈对勾后即可刷新。如果出现红色感叹号，请保持页面打开并从设置导出备份。编辑航站楼或轨道时，先点对勾确认再保存。
 - 地下地铁和铁路可以穿过跑道、指廊与航站楼，也能直接在下方设站。地面和高架仍需避让。
@@ -70,11 +70,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.8/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.8/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.8/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.8/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.8/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.9/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.9/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.9/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.9/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.9/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
@@ -117,7 +117,7 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 
 - **指廊**　从楼边或已建指廊任意一段按住拖出。空地单击会新建卫星厅。点卫星厅中部可切换接驳车和小单轨，拖动主楼到卫星厅可直接接通。
 - **登机廊桥**　创意模式的老式小楼有五个推荐位置。还可在楼边自由放置，蓝色可建，红色表示冲突。
-- **调整形状**　星形按钮打开编辑，拖金点调整五星楼的单条指廊，蓝环旋转整座楼，滑块调整尺寸。更换模板或重建会影响已有机位及相关飞机，建议先暂停。
+- **调整形状**　点保存旁的圆箭头打开编辑，拖金点调整五星楼的单条指廊，蓝环旋转整座楼，创意模式下可拖滑块调整尺寸。更换模板或重建会影响已有机位及相关飞机，建议先暂停。
 - **轨道交通**　先放车站，再把两侧轨道端点拖到同类同层的车站。地下可直接在航站楼下设站。
 
 ## 操作
@@ -153,7 +153,6 @@ Windows 解压后运行 MiniAirport.exe。macOS 通用包解压后将「迷你�
 | <img src="docs/icons/fast.png" width="42" alt="加速"> | 加速 | 在 1、2、4、12 倍速间切换 |
 | <img src="docs/icons/back.png" width="42" alt="返回"> | 返回 | 查看规则、继续、返回地图或主菜单 |
 | <img src="docs/icons/reset.png" width="42" alt="历史或重开"> | 历史或重开 | 存档页切换历史，失败后重新开局 |
-| <img src="docs/icons/pan_hand.png" width="42" alt="平移"> | 平移画布 | 开启后左键或单指拖动地图，再点一次返回笔刷 |
 | <img src="docs/icons/settings.png" width="42" alt="设置"> | 设置 | 调整声音、语言和显示 |
 | <img src="docs/icons/disk_save.png" width="42" alt="保存"> | 保存 | 保存当前进度，等蓝圈对勾出现再刷新 |
 | <img src="docs/icons/failed_save.png" width="42" alt="保存失败"> | 保存失败 | 保留页面，去设置导出备份 |
@@ -192,7 +191,7 @@ Windows 解压后运行 MiniAirport.exe。macOS 通用包解压后将「迷你�
 | <img src="docs/icons/extend.png" width="42" alt="延长"> | 延长 | 选跑道端点往外拖，每端独立限长四分之一 |
 | <img src="docs/icons/parallel.png" width="42" alt="新增跑道"> | 新增跑道 | 获得新增额度后在空地拖建 |
 | <img src="docs/icons/hangar.png" width="42" alt="机库"> | 机库 | 接通滑行道后最多容纳三架驻场飞机 |
-| <img src="docs/icons/renew.png" width="42" alt="升级"> | 升级 | 选择旧楼再确认，创意模式可缩放楼体 |
+| <img src="docs/icons/renew.png" width="42" alt="升级"> | 升级 | 选择旧楼再确认翻新，运营模式后续升级可扩建 |
 | <img src="docs/icons/erase.png" width="42" alt="拆除"> | 拆除 | 点击设施移除，极限模式禁用 |
 | <img src="docs/icons/locked.png" width="42" alt="锁定"> | 锁定 | 当前条件或额度不足 |
 | <img src="docs/icons/mirror.png" width="42" alt="镜像"> | 镜像 | 创意模式选原楼，再点对面的空地 |

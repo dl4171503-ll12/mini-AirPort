@@ -239,7 +239,6 @@ func reset():
     relocating=false
     move_backup={}
     picked=[]
-    hand_mode=false
     straight_taxi=false
     saving_now=false
     save_feedback=0.0
@@ -824,7 +823,12 @@ func finish_edit():
         base_dirty=true
         rebuild_junctions()
         rail_sync()
-    if not relocating:
+    if not relocating and mode==3:
+        if red_roof(editing):
+            designs[editing]=[0,1]
+            stages[editing]=1
+            if editing==0:facade=1
+    elif not relocating:
         roads.erase(str(editing)+"r")
         roads.erase(str(editing)+"o")
     if mode!=3 and not relocating:
@@ -880,6 +884,7 @@ func arm_pos(b,i):
     return pivot(b)+Vector2.from_angle(deg_to_rad(rays(b)[i])+angles.get(b.id,0.0))*arm_length(b,i)
 
 func twist(p):
+    if not relocating:return
     if gesture==20:
         reposition(p)
         return
@@ -909,7 +914,7 @@ func twist(p):
                     path[i]=c+(path[i]-c).rotated((a-before)*weight)
     elif gesture==11:
         var f=snappedf(lerpf(.75,1.85,clampf((p.x-512)/416,0,1)),.05)
-        if mode!=3:f=minf(f,1+.17*stages.get(b.id,0))
+        if mode!=3:return
         resize_hall(b,f)
     elif gesture>=0 and gesture<5:
         var f=rad_to_deg(a-angles.get(b.id,0.0))
@@ -1045,9 +1050,8 @@ func edit_ui():
             var pin=pivot(hall1)
             disk(pin,23,CORAL if hall1.id==editing else LIGHT)
             icon("renew",pin,LIGHT if hall1.id==editing else INK)
-        if mode!=3:
-            edit_actions()
-            return
+        edit_actions()
+        return
     else:
         ring(c,radius,Color(.1,.35,.6,.52),3)
         disk(c,19,CORAL if blocked and gesture==12 else SKY)
@@ -1065,8 +1069,9 @@ func edit_ui():
                 var q=arm_pos(b,i)
                 disk(q,15,CORAL if gesture==i and blocked else HONEY)
                 disk(q,6,LIGHT)
-        edit_actions()
-        return
+        if mode!=3:
+            edit_actions()
+            return
     painting=false
     view_pose(Vector2.ZERO)
     box(448,795,544,66,33,LIGHT)
@@ -3435,15 +3440,8 @@ func activate(key):
         delete_slot()
         return
     if key=="relocate":
-        hand_mode=false
         start_edit(true)
         return
-    if key=="pan_hand":
-        hand_mode=not hand_mode
-        pan_drag=0
-        end_road()
-        return
-    if key in ["layout","pier","bridge","erase","taxi","runway","strip","extend","geometry","pad","depot","transit","hub"]:hand_mode=false
     if key=="corridor":
         corridor=not corridor
         return
@@ -3925,9 +3923,6 @@ func press(p):
             activate(h[2])
             return
     if screen!="play" or lose:return
-    if hand_mode and plan<0:
-        pan_drag=MOUSE_BUTTON_LEFT
-        return
     if plan in [0,3]:
         rail_press(p)
         return
@@ -3937,7 +3932,7 @@ func press(p):
             if valid_site(q):pick=q
             else:cue("warn")
         return
-    if not relocating and mode==3 and tool=="geometry" and absf(p.y-828)<35 and p.x>476 and p.x<964:
+    if relocating and mode==3 and tool=="geometry" and not focus().is_empty() and absf(p.y-828)<35 and p.x>476 and p.x<964:
         gesture=11
         twist(p)
         return
@@ -3993,7 +3988,6 @@ var eye=MID
 var zoom_level=1.0
 var painting=false
 var pan_drag=0
-var hand_mode=false
 var view_angle=0.0
 var grid_tile:ImageTexture
 var idle_secs=0.0
@@ -4127,7 +4121,7 @@ func touch_input(e):
         return
     if not touch_active and not touch_pan:
         if touch_start.distance_to(e.position)<9:return
-        touch_pan=editable() and (hand_mode or (tool=="" and Time.get_ticks_msec()-touch_time<330))
+        touch_pan=editable() and tool=="" and Time.get_ticks_msec()-touch_time<330
         if not touch_pan:
             touch_mouse(touch_start,true)
             touch_active=true
@@ -4341,11 +4335,6 @@ func icon(tag,p,c,sz=1.0):
         return
     view_pose(p,0,Vector2.ONE*sz)
     match tag:
-        "pan_hand":
-            for j in 4:
-                var d=Vector2.from_angle(PI*j/2)
-                line(Vector2.ZERO,d*15,c,3)
-                stroke([d*10+d.orthogonal()*5,d*16,d*10-d.orthogonal()*5],c,3)
         "trash":
             stroke([Vector2(-11,-6),Vector2(-9,14),Vector2(9,14),Vector2(11,-6)],c,3)
             line(Vector2(-15,-10),Vector2(15,-10),c,3)
@@ -5449,7 +5438,6 @@ func hud():
     if saving_now:save_icon="reset"
     elif save_feedback>0:save_icon="confirm"
     elif save_feedback<0:save_icon="failed_save"
-    button(Vector2(305,60),"pan_hand",26,hand_mode)
     button(Vector2(189,60),save_icon,26,save_feedback<0,"save_game")
     if save_feedback>0:ring(Vector2(189,60),27,SKY,3)
     if tool=="taxi":
@@ -5702,7 +5690,7 @@ func guide_draw():
     icon("lesson",hand+Vector2(7,16),INK,1.5)
 
 var icon_sheet=false
-const HELP_ICONS=["play","pause","fast","back","reset","settings","disk_save","failed_save","confirm","lesson","exit","wide","audio","mute","dice","normal","extreme","open","creative","plane","taxi","straight_taxi","free_taxi","bridge","grow","apron","pier","runway","extend","parallel","hangar","renew","erase","locked","mirror","shuttle","transit","hub","metro","rail","regional","cargo","ferry","ground","high","underground","one","two","three","center","plus","move","rotate","jam","road","port","exchange","outgoing","shape0","shape1","shape2","shape3","shape4","shape5","shape6","shape7","shape8","shape9","hut0","hut1","hut2","space0","space1","space2","corridor","trash","pan_hand"]
+const HELP_ICONS=["play","pause","fast","back","reset","settings","disk_save","failed_save","confirm","lesson","exit","wide","audio","mute","dice","normal","extreme","open","creative","plane","taxi","straight_taxi","free_taxi","bridge","grow","apron","pier","runway","extend","parallel","hangar","renew","erase","locked","mirror","shuttle","transit","hub","metro","rail","regional","cargo","ferry","ground","high","underground","one","two","three","center","plus","move","rotate","jam","road","port","exchange","outgoing","shape0","shape1","shape2","shape3","shape4","shape5","shape6","shape7","shape8","shape9","hut0","hut1","hut2","space0","space1","space2","corridor","trash"]
 
 func help_sheet():
     painting=false
@@ -6765,7 +6753,17 @@ func test_run():
     assert(manual.size()>=4 and gates.size()>=4)
     await shot("custom_gates")
     test_click(Vector2(954,830))
-    assert(tool=="geometry")
+    assert(tool=="geometry" and not relocating)
+    var fixed_pos=focus().p
+    var fixed_size=span(focus())
+    await shot("upgrade_only")
+    test_drag(camera()*fixed_pos,camera()*fixed_pos+Vector2(80,40))
+    test_click(Vector2(928,828))
+    assert(focus().p==fixed_pos and span(focus())==fixed_size)
+    test_click(Vector2(62,60))
+    await shot("toolbar059")
+    test_click(Vector2(247,60))
+    assert(relocating)
     await shot("before_size")
     test_click(Vector2(928,828))
     gesture=-1

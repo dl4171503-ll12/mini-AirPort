@@ -19,7 +19,7 @@ function configureTouchCanvas(config) {
  const resize=()=>{
    const w=innerWidth,h=innerHeight;
    if(w<2 || h<2) return;
-   const scale=Math.min(devicePixelRatio||1,2,1920/Math.max(w,h),Math.sqrt(2073600/(w*h)));
+   const scale=Math.min(devicePixelRatio||1,1.5,1440/Math.max(w,h),Math.sqrt(1250000/(w*h)));
    const width=Math.round(w*scale),height=Math.round(h*scale);
    if(canvas.width!==width) canvas.width=width;
    if(canvas.height!==height) canvas.height=height;
@@ -149,6 +149,7 @@ async function prepareGame(){
    let plain=importedFiles?.[name];
    if(!plain){
      const packed=new Blob(list.map(([key])=>result.get(key)));
+     for(const [key] of list)result.delete(key);
      const stream=packed.stream().pipeThrough(new DecompressionStream('gzip'));
      plain=await new Response(stream).arrayBuffer();
    }
@@ -177,7 +178,15 @@ async function prepareGame(){
      engine=engine.split("`"+"${loadPath}"+f.slice(4)+"`").join(JSON.stringify(blob));
    }
  }
+ result.clear();
+ window.miniAirportBootDone=()=>{
+   for(const name of Object.keys(files))if(!name.includes('worklet'))delete files[name];
+   script.remove();
+   script.textContent='';
+   delete window.miniAirportBootDone;
+ };
  script.textContent=engine;
+ engine='';
  document.head.append(script);
  setTimeout(()=>{if(boot.isConnected)retry.hidden=false},25000);
 }

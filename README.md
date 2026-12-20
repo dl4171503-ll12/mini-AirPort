@@ -11,7 +11,7 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.10 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.11 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
 
 ## 廊桥优先和拥堵判定
 
@@ -42,6 +42,11 @@
 - 选跑道，再点双向箭头。点跑道选中，点外侧虚线上的目标位置，或从端点沿跑道轴线向外拖。每次额度两端各可增加原长的四分之一，回拖不计。拖过一个额度的长度可连续使用多次。剩余端长绑定原跑道，未用的次数可以留给其他跑道。
 - 300 分起拿到新楼额度就能选全部模板。道路、滑行道、机位和廊桥不阻挡楼体。相贴会自动连廊，楼体和跑道不能重叠。星形按钮用于升级旧楼，第一次翻新，后续扩建。
 - 点保存右边的圆箭头进入位置编辑。拖动楼体移动，拖蓝色旋转柄调整朝向，拖金色端点改变指廊方向和长度。点右上角勾确认，点左上角返回撤销本次调整。编辑不消耗升级机会。
+- 设置里的模式滑块关闭时使用设备默认操作。触屏设备默认用手指拖放，电脑默认用键鼠点选。打开滑块切到另一套操作，再关闭即可恢复默认。手指和鼠标图标显示对应方案，设置在本设备保留。
+- 键鼠模式下点开航站楼或登机廊桥面板，点选款式，移动鼠标查看阴影，单击落位。廊桥可选自动、短、长。停机坪点选后单击地图放置，跑道从一端拖到另一端。
+- 触控模式下点开工具面板，在具体形状上按住约半秒。蓝圈走完后保持按住，拖到地图上，松手放置。拖回按钮或加第二根手指取消。停机坪和机库可直接从工具栏拖出。
+- 画连廊时先滑过第一座楼，再拖到另一座楼松手。指廊、滑行道或跑道可在起点停约四分之一秒，看到蓝点后继续拖到终点。
+- 电脑上选中对象后，Ctrl + 方向键旋转 5°，Ctrl + Shift + 方向键沿屏幕方向微调位置。位置编辑允许建筑相互穿过，请在确认前检查布局。默认道路会尽量绕开跑道，长按道路可手动调整。
 - 点滑行道选中整笔，拖线移动，拖蓝色圆箭头绕中心旋转。点勾后重新计算滑行路线，点返回可撤销。旧存档如果缺少笔画记录，只能按段调整。
 - 用指廊围出卫星厅，拖回起点闭合。两边之间可以再拉指廊或连廊，中间交叉处自动连通。
 - 同一工具也可以移动跑道、整笔滑行道、露天位、机库、廊桥和车站。指廊根部会吸附到所属航站楼，码头需沿海岸放置。移动后请检查滑行路线是否仍连通。
@@ -72,11 +77,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.10/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.10/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.10/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.10/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.10/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.11/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.11/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.11/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.11/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.11/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
@@ -128,7 +133,7 @@ Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Ma
 | --- | --- | --- |
 | 鼠标 | 空手左键拖动平移，选中工具时用中键或 Shift + 左键拖动，滚轮缩放 | 左键点选或拖建，右键取消 |
 | 触控板 | 双指捏合缩放，支持平移手势，具体取决于驱动和浏览器 | 点击或按住拖动 |
-| 手机、iPad | 双指转动旋转视角，捏合缩放，同向拖动平移，未选工具时单指滑动也可平移 | 单指点选、拖动，建议横屏，竖屏浏览器自动横向展示 |
+| 手机、iPad | 双指转动旋转视角，捏合缩放，同向拖动平移，未选工具时单指滑动也可平移 | 长按形状半秒后拖放，建议横屏，竖屏浏览器自动横向展示 |
 
 WASD 沿屏幕方向平移。← 或 ↑ 逆时针旋转，→ 或 ↓ 顺时针旋转。数字 0 复位视角。空格暂停或继续，F 调速，Ctrl+Z 撤销滑行道。建议用支持 WebGL 2 的浏览器。触控板不发送捏合事件时可以用滚轮。浏览器全屏及音频功能受设备限制。
 

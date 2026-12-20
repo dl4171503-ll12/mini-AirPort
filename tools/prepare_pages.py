@@ -30,7 +30,7 @@ def pack(local=False):
     html=html.replace('<script src="game.js"></script>', '<script>'+loader+'</script>').replace('const GODOT_CONFIG =','async function launchGame(){\nconst GODOT_CONFIG =')
     html=html.replace('}());','}());\n}\nPromise.all([prepareGame(),MiniAirportVault.ready]).then(launchGame).catch(showProblem);')
     html=html.replace('console.error(err);','console.error(err);showProblem(err);')
-    html=html.replace('statusOverlay.remove();','document.querySelector("#boot")?.remove();statusOverlay.remove();')
+    html=html.replace('statusOverlay.remove();','document.querySelector("#boot")?.remove();statusOverlay.remove();window.miniAirportBootDone?.();')
     html=html.replace("const engine = new Engine(GODOT_CONFIG);","configureTouchCanvas(GODOT_CONFIG);\nconst engine = new Engine(GODOT_CONFIG);")
     return html
 

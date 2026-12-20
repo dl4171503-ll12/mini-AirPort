@@ -138,6 +138,15 @@ var coasts
 var bay
 var land
 var cfg=ConfigFile.new()
+var touch_default=false
+var alternate_input=false
+var mouse_contact=false
+var gate_reach=0
+var old_gate_reach=0
+
+func drag_controls():
+    return touch_default!=alternate_input
+
 var theme=0
 var clock_badge=0.0
 var drag_from=Vector2.ZERO
@@ -151,6 +160,9 @@ var home_plane=0.0
 var last_save=0.0
 
 func _ready():
+    if OS.has_feature("web") and DisplayServer.is_touchscreen_available():Engine.max_fps=30
+    touch_default=DisplayServer.is_touchscreen_available()
+    if OS.has_feature("web"):touch_default=JavaScriptBridge.get_interface("navigator").maxTouchPoints>0
     locale_font=load("res://Chinese.ttf")
     pts=JSON.parse_string(FileAccess.get_file_as_string("res://locations.json"))
     check="--validate" in OS.get_cmdline_user_args() and not OS.get_environment("MINI_AIRPORT_VERIFY_DIR").is_empty()
@@ -159,6 +171,7 @@ func _ready():
     coasts=JSON.parse_string(FileAccess.get_file_as_string("res://coasts.json"))
     if not check and cfg.load("user://options.cfg")==OK:
         lang=cfg.get_value("ui","lang",0)
+        alternate_input=cfg.get_value("ui","alternate_input",false)
         sound=cfg.get_value("ui","sound",true)
         res=cfg.get_value("ui","size",1)
         window(cfg.get_value("ui","full",false))
@@ -266,6 +279,7 @@ func reset():
     transferred=0
     rail_src=-1
     roads={}
+    default_lanes.clear()
     road_paths.clear()
     end_road()
     angles={}
@@ -332,6 +346,8 @@ func reset():
     radial={}
     chosen=-1
     spacing=0
+    bay_angles={}
+    accessory_angles={}
     pads=[]
     retiring={}
     depot=Vector2(1203,664)
@@ -471,6 +487,7 @@ var designs={}
 var roots={}
 var chosen=-1
 var spacing=0
+var bay_angles={}
 var pads=[]
 var retiring={}
 var depot=Vector2(1203,664)
@@ -797,6 +814,7 @@ func lane_ui():
     edit_actions()
 
 func start_edit(position_only=false):
+    active_arm=-1
     if not position_only and (buildings().is_empty() or (mode!=3 and renew<=0)):
         cue("warn")
         return
@@ -811,7 +829,7 @@ func start_edit(position_only=false):
         chosen=-1
         areas.clear()
         hits.clear()
-        for field in ["pads","depot","more_depots","segments","axes","sitepos","rail_nodes","manual","gates","hubs","transit","hub_offsets"]:
+        for field in ["bay_angles","accessory_angles","pads","depot","more_depots","segments","axes","sitepos","rail_nodes","manual","gates","hubs","transit","hub_offsets"]:
             var value=get(field)
             move_backup[field]=value.duplicate(true) if value is Array or value is Dictionary else value
     editing=-1 if buildings().is_empty() else buildings()[0].id
@@ -918,6 +936,13 @@ func arm_pos(b,i):
 
 func twist(p):
     if not relocating:return
+    if gesture==21:
+        var c=object_center()
+        if c!=Vector2.INF and p.distance_to(c)*zoom_level>10:
+            var angle=(p-c).angle()
+            transform_object(wrapf(angle-turn_offset,-PI,PI),Vector2.ZERO)
+            turn_offset=angle
+        return
     if gesture==20:
         reposition(p)
         return
@@ -927,7 +952,7 @@ func twist(p):
         move_hall(b,p)
         return
     var c=pivot(b)
-    var a=(p-c).angle()
+    var a=(p-c).angle()-turn_offset
     var before=angles.get(b.id,0.0)
     var radius_before=[]
     for j in rays(b).size():radius_before.append(arm_length(b,j))
@@ -935,16 +960,12 @@ func twist(p):
     blocked=false
     if gesture==10:
         angles[b.id]=a
-        if not available(b):
-            angles[b.id]=before
-            blocked=true
-            return
         if relocating:
             for suffix in ["r","o"]:
                 var path=roads.get(str(b.id)+suffix,[])
                 for i in path.size():
                     var weight=1.0 if suffix=="o" else 1.0-float(i)/maxi(1,path.size()-1)
-                    path[i]=c+(path[i]-c).rotated((a-before)*weight)
+                    path[i]=c+(path[i]-c).rotated(wrapf(a-before,-PI,PI)*weight)
     elif gesture==11:
         var f=snappedf(lerpf(.75,1.85,clampf((p.x-512)/416,0,1)),.05)
         if mode!=3:return
@@ -952,21 +973,10 @@ func twist(p):
     elif gesture>=0 and gesture<5:
         var f=rad_to_deg(a-angles.get(b.id,0.0))
         var directions=rays(b).duplicate()
-        for i in directions.size():
-            if i!=gesture and absf(wrapf(directions[i]-f,-180,180))<32:blocked=true
-        if design(b)[0]==9 and absf(wrapf(90-f,-180,180))<31:blocked=true
-        if not blocked:
-            directions[gesture]=f
-            branches[b.id]=directions
-            if not reach_lengths.has(b.id):reach_lengths[b.id]={}
-            reach_lengths[b.id][gesture]=clampf(p.distance_to(c)/span(b),62,320)
-            var prior=chosen
-            chosen=-1
-            if not available(b):
-                blocked=true
-                branches[b.id]=previous_rays
-                reach_lengths[b.id][gesture]=radius_before[gesture]/span(b)
-            chosen=prior
+        directions[gesture]=f
+        branches[b.id]=directions
+        if not reach_lengths.has(b.id):reach_lengths[b.id]={}
+        reach_lengths[b.id][gesture]=clampf(p.distance_to(c)/span(b),62,320)
     for w in wings:
         if w.owner!=b.id:continue
         var delta=angles.get(b.id,0.0)-before
@@ -1017,25 +1027,8 @@ func hits_rect(rectangle,a,b):
 func move_hall(b,p):
     var delta=(p-move_anchor-b.p).snapped(Vector2(2,2))
     if delta==Vector2.ZERO:return
-    var candidate=b.duplicate()
-    candidate.p+=delta
-    var offset=shift_y
-    var shape=chosen
-    if b.id==0:shift_y+=delta.y
-    chosen=-1
-    blocked=not available(candidate)
-    chosen=shape
-    shift_y=offset
-    for w in wings:
-        if w.owner==b.id and not w.has("link_from"):
-            for j in w.n:
-                var q=wing_node(w,j+1)+delta
-                if not WORLD.grow(-16).has_point(q):blocked=true
-                for r in axes.size():
-                    if not strip_on(r):continue
-                    var ab=axis(r)
-                    if Geometry2D.get_closest_point_to_segment(q,ab[0],ab[1]).distance_to(q)<35:blocked=true
-    if blocked:return
+    blocked=false
+    if not WORLD.has_point(b.p+delta):return
     if b.id==0:
         shift+=delta.x
         shift_y+=delta.y
@@ -1066,6 +1059,14 @@ func edit_actions():
     button(Vector2(1360,60),"confirm",36,true,"apply_edit")
 
 func edit_ui():
+    if relocating and object_center()!=Vector2.INF:
+        var pivot1=object_center()
+        var handle1=object_handle()
+        ring(pivot1,82/zoom_level,Color(SKY,.65),2/zoom_level)
+        disk(handle1,21/zoom_level,SKY)
+        icon("reset",handle1,LIGHT,.75/zoom_level)
+        edit_actions()
+        return
     if relocating and not lane_selection.is_empty():
         lane_ui()
         return
@@ -1080,7 +1081,7 @@ func edit_ui():
         edit_actions()
         return
     var c=pivot(b)
-    var radius=radius_of(b)
+    var radius=maxf(radius_of(b),78/zoom_level)
     if not relocating:
         for hall1 in buildings():
             var pin=pivot(hall1)
@@ -1096,8 +1097,8 @@ func edit_ui():
             line(c,tip,LIGHT,2)
             for side in [-1,1]:line(tip,tip-direction*4+direction.orthogonal()*side*4,LIGHT,2)
         var handle=c+Vector2.from_angle(angles.get(b.id,0.0))*radius
-        disk(handle,19,SKY)
-        icon("reset",handle,LIGHT,.65)
+        disk(handle,21/zoom_level,SKY)
+        icon("reset",handle,LIGHT,.75/zoom_level)
         for other in buildings():
             if other.id!=editing:plus_icon(pivot(other),19)
         if design(b)[0] in [4,9]:
@@ -1176,15 +1177,18 @@ func manual_points(info,e):
     return [base,base+normal*info.len]
 
 func bridge_proposal(p):
-    var e=edge_near(p,62)
+    var e=edge_near(p,78 if tool=="bridge" else 62)
     if e.is_empty():return {}
     var base=Geometry2D.get_closest_point_to_segment(p,e[2],e[3])
     var v=e[3]-e[2]
     if v.length()<1:return {}
     var dir=p-base
     if dir.length()<3:dir=v.orthogonal().normalized()
-    var info={"id":e[0],"segment":e[1],"u":base.distance_to(e[2])/v.length(),"a":v.angle_to(dir),"len":clampf(dir.length(),37,54)}
+    var reach=clampf(dir.length(),37,54)
+    if tool=="bridge" and gate_reach>0:reach=37.0 if gate_reach==1 else 54.0
+    var info={"id":e[0],"segment":e[1],"u":base.distance_to(e[2])/v.length(),"a":v.angle_to(dir),"len":reach}
     var q=manual_points(info,e)[1]
+    if relocating:return {"ok":true,"data":info,"base":base,"q":q}
     var ok=WORLD.grow(-26).has_point(q)
     for k in gates:
         if q.distance_to(slot_pos(k))<22:ok=false
@@ -1201,7 +1205,7 @@ func bridge_proposal(p):
     return {"ok":ok,"data":info,"base":base,"q":q}
 
 func bridge_click(p):
-    for k in slot_list():
+    for k in (slot_list() if gate_reach==0 or tool!="bridge" else []):
         if not gates.has(k) and slot_pos(k).distance_to(p)<14:
             for taken in gates:
                 if slot_pos(taken).distance_to(slot_pos(k))<22:
@@ -1252,7 +1256,7 @@ func nearest_hall(q):
 func join_pier(p,q):
     var e=edge_near(p,48)
     var room=sat_at(q)
-    if not sat_at(p).is_empty() and room.is_empty() and not edge_near(q,32).is_empty() and edge_near(q,32)[0]!=e[0]:
+    if not e.is_empty() and not sat_at(p).is_empty() and room.is_empty() and not edge_near(q,32).is_empty() and edge_near(q,32)[0]!=e[0]:
         if not edge_near(q,32).is_empty():join_pier(q,p)
         else:cue("warn")
         return
@@ -1871,7 +1875,7 @@ func construction_overlay():
                     if e[0]==mirror_id:line(m.p+pivot(source)-e[2],m.p+pivot(source)-e[3],Color(SKY,.65),25)
     elif tool=="layout":
         var b=proposal(hover)
-        if pointer.y>182:
+        if preview_active() and pointer.y>182:
             var tint=SKY if available(b) and b.n<=5 and (mode==3 or (hall_credit() and b.id==next_id)) else CORAL
             if chosen in [4,9]:
                 var c=b.p if b.id!=0 else Vector2(b.p.x,496 if flanked and chosen==9 else (640 if chosen==9 else 606))
@@ -1882,12 +1886,23 @@ func construction_overlay():
                     stroke(row,Color(tint,.64),18)
             else:brush.draw_rect(footprint(b),tint,false,4)
         for existing in (buildings() if mode==3 else []):plus_icon(radial_hub(existing) if design(existing)[0] in [4,9] else existing.p,18)
-    if tool=="bridge":
+    if tool=="bridge" and preview_active():
         var prop=bridge_proposal(hover)
+        if gate_reach==0:
+            for k in slot_list():
+                if not gates.has(k) and slot_pos(k).distance_to(hover)<14:
+                    var dest=slot_pos(k)
+                    var clear=true
+                    for taken in gates:
+                        if slot_pos(taken).distance_to(dest)<22:clear=false
+                    prop={"base":roots.get(k,dest+Vector2(0,46).rotated(angles.get(0,0.0))),"q":dest,"ok":clear}
+                    break
         if not prop.is_empty():
             line(prop.base,prop.q,SKY if prop.ok else CORAL,4)
             ring(prop.q,10,SKY if prop.ok else CORAL,2)
-    if tool=="pier":
+        elif pointer.y>200 and pointer.y<BOTTOM-50:
+            icon("bridge",hover,Color(CORAL,.65),.8)
+    if tool=="pier" and preview_active():
         var edge=edge_near(hover,48)
         if pier_origin!=Vector2.INF and hover.distance_to(pier_origin)>26:
             var anchor=edge_near(pier_origin,48)
@@ -3296,7 +3311,7 @@ func simulate(delta):
     traffic_tick(delta)
     if gifts.size()>old_gifts and not lose and not check:save_run()
 
-const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs hub_offsets rail_nodes tracks transferred station_seq roads angles lengths branches reach_lengths stages axes lose flanked previous_grid designs pads retiring depot more_depots link_stock halls_linked extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked fleet outbound dispatch_at flown stand_count bridges stock permits gifts hall_tokens depot_tokens pad_tokens length_tokens legacy_tokens extension piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
+const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs hub_offsets rail_nodes tracks transferred station_seq roads angles lengths branches reach_lengths stages axes lose flanked previous_grid designs pads bay_angles accessory_angles retiring depot more_depots link_stock halls_linked extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked fleet outbound dispatch_at flown stand_count bridges stock permits gifts hall_tokens depot_tokens pad_tokens length_tokens legacy_tokens extension piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
 var vault=null
 var cancel_callback
 var versions=[]
@@ -3469,6 +3484,8 @@ func load_run(recovered={}):
     update_camera()
 
 func cancel_pointer(_args=null):
+    mouse_contact=false
+    clear_touch_build()
     end_road()
     gesture=-1
     drag=false
@@ -3550,6 +3567,9 @@ func activate(key):
             return
         tool="hub"
         paused=true
+        return
+    if key.begins_with("reach"):
+        gate_reach=int(key.right(1))
         return
     if key.begins_with("hut"):
         hub_kind=int(key.right(1))
@@ -3697,6 +3717,11 @@ func activate(key):
             return_to=screen
             screen="prefs"
         "back":screen=return_to
+        "input_swap":
+            cancel_pointer()
+            alternate_input=not alternate_input
+            touch_pointer=drag_controls()
+            options()
         "audio":
             sound=not sound
             options()
@@ -3853,6 +3878,10 @@ func remove_pad(index):
                 continue
             unit.bay=target
         if unit.bay>index:unit.bay-=1
+    var updated_angles={}
+    for id in bay_angles:
+        if id!=index:updated_angles[id-1 if id>index else id]=bay_angles[id]
+    bay_angles=updated_angles
     pads=left
     retiring=waiting_pads
     stand_count-=1
@@ -3865,8 +3894,11 @@ func erase_at(p,preview):
     if mode==1:return
     for index in stand_count:
         var bounds1=Rect2(stand_pos(index)-Vector2(25,27),Vector2(50,54))
-        if bounds1.has_point(p):
-            if preview:brush.draw_rect(bounds1,CORAL,false,3)
+        if bounds1.has_point(bay_pose(index).affine_inverse()*p):
+            if preview:
+                view_matrix(bay_pose(index))
+                brush.draw_rect(bounds1,CORAL,false,3)
+                view_pose(Vector2.ZERO)
             else:remove_pad(index)
             return
     for k in custom:
@@ -3978,17 +4010,18 @@ func erase_at(p,preview):
     if mode!=3:return
     for id in more_depots:
         var footprint1=Rect2(more_depots[id]-Vector2(53,28),Vector2(106,55))
-        if not footprint1.has_point(p):continue
+        if not footprint1.has_point(bay_pose(id).affine_inverse()*p):continue
         if preview:brush.draw_rect(footprint1,CORAL,false,3)
         elif not planes.any(func(a):return a.get("home_bay",a.get("bay",0))==id):
             more_depots.erase(id)
+            bay_angles.erase(id)
             fleet=fleet.filter(func(u):return u.bay!=id)
             refresh_fleet()
         return
     var bounds=[Rect2(depot-Vector2(53,28),Vector2(106,55))]
     var valid=[hangar]
     for i in bounds.size():
-        if valid[i] and bounds[i].has_point(p):
+        if valid[i] and bounds[i].has_point(bay_pose(-1).affine_inverse()*p):
             if preview:
                 brush.draw_rect(bounds[i],CORAL,false,3)
                 return
@@ -3998,6 +4031,7 @@ func erase_at(p,preview):
                     fleet=fleet.filter(func(u):return u.bay!=-1)
                     refresh_fleet()
                     hangar=false
+                    bay_angles.erase(-1)
                     stored=0
             paused=true
             for a in planes.duplicate():
@@ -4025,7 +4059,7 @@ func press(p):
             if valid_site(q):pick=q
             else:cue("warn")
         return
-    if relocating and mode==3 and tool=="geometry" and not focus().is_empty() and absf(p.y-828)<35 and p.x>476 and p.x<964:
+    if relocating and mode==3 and tool=="geometry" and picked.is_empty() and lane_selection.is_empty() and not focus().is_empty() and absf(p.y-828)<35 and p.x>476 and p.x<964:
         gesture=11
         twist(p)
         return
@@ -4084,6 +4118,10 @@ var pan_drag=0
 var view_angle=0.0
 var grid_tile:ImageTexture
 var idle_secs=0.0
+var touch_pointer=false
+func preview_active():
+    return not touch_pointer or (touch_build and touch_left_panel) or touch_active
+
 var pointer=Vector2.ZERO
 var fingers={}
 var pinching=false
@@ -4174,6 +4212,7 @@ func touch_mouse(pos,down):
     game_input(ev)
 
 func touch_input(e):
+    if drag_controls() and touch_construction(e):return
     if e is InputEventScreenTouch:
         if e.canceled:
             cancel_pointer()
@@ -4201,8 +4240,10 @@ func touch_input(e):
         else:
             fingers.erase(e.index)
             if not pinching and not touch_pan and not e.canceled:
+                if not touch_active and touch_map_drag_only(touch_start):return
                 if not touch_active:touch_mouse(touch_start,true)
                 touch_mouse(e.position,false)
+            touch_active=false
             if fingers.is_empty():pinching=false
         return
     if not fingers.has(e.index):return
@@ -4221,6 +4262,7 @@ func touch_input(e):
     if not touch_active and not touch_pan:
         if touch_start.distance_to(e.position)<9:return
         touch_pan=editable() and tool=="" and Time.get_ticks_msec()-touch_time<330
+        if touch_map_drag_only(touch_start) and tool not in ["pier","strip","taxi"]:touch_pan=true
         if not touch_pan:
             touch_mouse(touch_start,true)
             touch_active=true
@@ -4270,12 +4312,37 @@ func handle_view(e):
         return true
     return false
 
+var save_due=0
+func queue_checkpoint():
+    if OS.has_feature("web"):save_due=Time.get_ticks_msec()+300
+    else:checkpoint()
+
 func _input(event):
+    if event is InputEventScreenTouch or event is InputEventMouse:
+        touch_pointer=drag_controls()
+    # Trackpads generally send mouse events. Convert only the primary build gesture.
+    if drag_controls() and event is InputEventMouse:
+        if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and (mouse_contact or (editable() and event.pressed and not event.shift_pressed and tool!="geometry")):
+            mouse_contact=event.pressed
+            var contact=InputEventScreenTouch.new()
+            contact.index=10000
+            contact.position=event.position
+            contact.pressed=event.pressed
+            event=contact
+        elif mouse_contact and event is InputEventMouseMotion:
+            var motion=InputEventScreenDrag.new()
+            motion.index=10000
+            motion.position=event.position
+            motion.relative=event.relative
+            event=motion
+        elif mouse_contact and event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT:
+            cancel_pointer()
+            return
     var camera_only=pinching or touch_pan
     game_input(event.xformed_by(Transform2D(0,-position)))
-    if event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT:checkpoint()
-    elif event is InputEventScreenTouch and not event.pressed and not event.canceled and not camera_only and fingers.is_empty():checkpoint()
-    elif event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode==KEY_Z:checkpoint()
+    if event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT:queue_checkpoint()
+    elif event is InputEventScreenTouch and not event.pressed and not event.canceled and not camera_only and fingers.is_empty():queue_checkpoint()
+    elif event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode==KEY_Z:queue_checkpoint()
 
 func game_input(event):
     if screen=="play" and not gifts.is_empty() and not lose:
@@ -4291,6 +4358,7 @@ func game_input(event):
         return
     if event is InputEventMouse:pointer=event.position
     queue_redraw()
+    if object_shortcut(event):return
     if handle_view(event):return
     if event is InputEventKey and event.pressed and not event.echo:
         if event.keycode==KEY_ESCAPE:
@@ -4335,7 +4403,9 @@ func game_input(event):
             press(event.position)
         elif screen=="guide":guide_release(gesture_start,event.position)
         elif rail_src>=0:rail_release(event.position)
-        elif hold_id!="":end_road()
+        elif hold_id!="":
+            if bending:road_move(world_pos(event.position))
+            end_road()
         elif pier_origin!=Vector2.INF:
             hover=world_pos(event.position)
             var origin=pier_origin
@@ -4361,6 +4431,10 @@ func game_input(event):
 
 func _process(delta):
     t+=delta
+    if save_due>0 and Time.get_ticks_msec()>=save_due:
+        save_due=0
+        checkpoint()
+    check_touch_hold()
     save_feedback=move_toward(save_feedback,0.0,delta)
     if saving_now:
         var state=vault.saveState()
@@ -4429,11 +4503,11 @@ func aircraft(p,ang,sc,c,detail=true):
         line(Vector2(15,-2.6),Vector2(15,2.6),INK,1.8)
     view_pose(Vector2.ZERO)
 
-func icon(tag,p,c,sz=1.0):
+func icon(tag,p,c,sz=1.0,spin=0.0):
     if tag=="plane":
         aircraft(p,-PI/4,sz*0.69,c,false)
         return
-    view_pose(p,0,Vector2.ONE*sz)
+    view_pose(p,spin,Vector2.ONE*sz)
     match tag:
         "trash":
             stroke([Vector2(-11,-6),Vector2(-9,14),Vector2(9,14),Vector2(11,-6)],c,3)
@@ -4520,6 +4594,9 @@ func icon(tag,p,c,sz=1.0):
                 box(-11,-8,22,5,2,c)
                 rect(-6,-14,12,4,c)
             stroke([Vector2(-14,13),Vector2(-7,11),Vector2(0,13),Vector2(7,11),Vector2(14,13)],c,2)
+        "mouse_input":
+            box(-12,-17,24,34,12,c)
+            line(Vector2(0,-11),Vector2(0,-3),LIGHT,3)
         "creative":
             line(Vector2(-11,11),Vector2(5,-5),c,6)
             for pt in [Vector2(9,-10),Vector2(-8,-8),Vector2(10,7)]:
@@ -4671,8 +4748,78 @@ func road_draw(key,path):
         var u=pts2[i].lerp(pts2[i+1],t1-i)
         disk(u,2.8,CORAL if j==0 else LIGHT)
 
+var default_lanes={}
+
+func road_clear(a,b,strips):
+    for ab in strips:
+        var pair=Geometry2D.get_closest_points_between_segments(a,b,ab[0],ab[1])
+        if pair[0].distance_squared_to(pair[1])<31*31:return false
+    return true
+
+func edge_exit(p,v):
+    var t1=INF
+    if absf(v.x)>.00001:t1=((WORLD.end.x if v.x>0 else WORLD.position.x)-p.x)/v.x
+    if absf(v.y)>.00001:t1=minf(t1,((WORLD.end.y if v.y>0 else WORLD.position.y)-p.y)/v.y)
+    return p+v*maxf(t1,0)
+
+# Visibility graph around runway ends. A straight connection wins whenever it is clear.
+func road_route(p,dir,strips):
+    var end=edge_exit(p,dir)
+    if road_clear(p,end,strips):return [p,end]
+    var nodes=[p]
+    for ab in strips:
+        var along=(ab[1]-ab[0]).normalized()
+        for j in 2:
+            for side in [-1,1]:
+                var corner=ab[j]+along*(42 if j else -42)+along.orthogonal()*side*42
+                if WORLD.has_point(corner):nodes.append(corner)
+    var costs={0:0.0}
+    var paths={0:[p]}
+    var best=INF
+    var result=[p,end]
+    var visited={}
+    while not costs.is_empty():
+        var index=costs.find_key(costs.values().min())
+        var cost=costs[index]
+        if cost>=best:break
+        costs.erase(index)
+        visited[index]=true
+        var a=nodes[index]
+        for v in [dir,dir.orthogonal(),-dir.orthogonal(),Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
+            var target=edge_exit(a,v)
+            var score=cost+a.distance_to(target)+180*(1-dir.dot(v))
+            if index==0 and dir.dot(v)<-.02:score+=10000
+            if score>=best:continue
+            if road_clear(a,target,strips):
+                best=score
+                result=paths[index]+[target]
+        for j in nodes.size():
+            if visited.has(j):continue
+            var b=nodes[j]
+            var value=cost+a.distance_to(b)+70
+            if index==0 and dir.dot((b-a).normalized())<-.02:value+=10000
+            if value>=best or value>=costs.get(j,INF):continue
+            if road_clear(a,b,strips):
+                costs[j]=value
+                paths[j]=paths[index]+[b]
+    return result
+
+func default_lane(key,p,dir,strips):
+    var previous=default_lanes.get(key,[])
+    if not previous.is_empty() and previous[0]==p and previous[1]==dir and previous[2]==strips:return previous[3]
+    var path=road_route(p,dir,strips)
+    var lane=[p]
+    for j in range(1,path.size()):
+        var steps=maxi(1,ceili(path[j-1].distance_to(path[j])/48.0))
+        for i in range(1,steps+1):lane.append(path[j-1].lerp(path[j],float(i)/steps))
+    default_lanes[key]=[p,dir,strips.duplicate(true),lane]
+    return lane
+
 func road_network():
     road_paths.clear()
+    var strips=[]
+    for i in axes.size():
+        if strip_on(i):strips.append(axis(i))
     for b in buildings():
         var xf=pose(b)
         var entrance=frontage(b)
@@ -4683,47 +4830,50 @@ func road_network():
             wide=22 if style==9 else 30
             high=44 if style==9 else 36
         var loop=Array(racetrack(entrance.x-wide,entrance.y+9,wide*2,high,high*.48))
-        var start=entrance+Vector2(0,9+high)
-        var dir=Vector2.DOWN.rotated(angles.get(b.id,0.0))
-        var p=xf*start
-        var end=p+dir*WORLD.size.length()
-        var junction=Geometry2D.segment_intersects_segment(p,end,Vector2(WORLD.position.x,WORLD.end.y),WORLD.end)
-        if junction!=null:end=junction
-        else:end=Vector2(WORLD.position.x if dir.x<0 else WORLD.end.x,p.y)
-        for peer in buildings():
-            if peer.id==b.id:continue
-            var gap=pivot(peer)-pivot(b)
-            if gap.dot(dir)>90 and absf(gap.dot(dir.orthogonal()))<150:
-                end=pivot(b)+gap*.5
-                if b.id<peer.id:
-                    line(end,Vector2(WORLD.position.x,end.y),Color("829099"),7)
-                break
-        if b.p.y<400 and angles.get(b.id,0.0)==0:
-            start=entrance+Vector2(wide*(-1 if b.p.x<720 else 1),9+high*.5)
-            p=xf*start
-            end=Vector2(WORLD.position.x if b.p.x<720 else WORLD.end.x,p.y)
-        var lane=[]
-        for i in 22:lane.append(p.lerp(end,i/21.0))
-        road_draw(str(b.id)+"r",lane)
         for i in loop.size():loop[i]=xf*loop[i]
-        road_draw(str(b.id)+"o",loop)
-        line(xf*entrance,xf*(entrance+Vector2(0,10)),GRAY,9)
+        var id=str(b.id)
+        loop=roads.get(id+"o",loop)
+        var dir=Vector2.DOWN.rotated(angles.get(b.id,0.0))
+        var center=xf*entrance
+        var p=center+dir*(9+high)
+        if roads.has(id+"o"):
+            p=nearest_road_point(loop,p)
+        var lane=roads.get(id+"r",[])
+        if lane.is_empty():
+            lane=default_lane(id,p,dir,strips)
+        else:
+            lane=lane.duplicate()
+            lane[0]=nearest_road_point(loop,lane[0])
+        road_draw(id+"r",lane)
+        road_draw(id+"o",loop)
+        line(center,nearest_road_point(loop,center),GRAY,9)
         disk(xf*(entrance+Vector2(0,9+high*.5)),9,Color("acbf98"))
 
+func nearest_road_point(path,p):
+    var best=path[0]
+    for i in range(1,path.size()):
+        var q=Geometry2D.get_closest_point_to_segment(p,path[i-1],path[i])
+        if q.distance_squared_to(p)<best.distance_squared_to(p):best=q
+    return best
+
 func road_press(p):
-    var best=11.0
+    var best=maxf(10,17/zoom_level)
+    var nearest=Vector2.ZERO
     for key in road_paths:
         var pts2=road_paths[key]
         for i in range(1,pts2.size()):
             var q=Geometry2D.get_closest_point_to_segment(p,pts2[i-1],pts2[i])
             if p.distance_to(q)<best:
                 best=p.distance_to(q)
-                hold_i=i if p.distance_to(pts2[i])<p.distance_to(pts2[i-1]) else i-1
+                nearest=q
+                hold_i=i
                 hold_id=key
     if hold_id=="":return false
     hold_time=0
     hold_start=p
     base_path=road_paths[hold_id].duplicate()
+    if nearest.distance_to(base_path[hold_i-1])<5:hold_i-=1
+    elif nearest.distance_to(base_path[hold_i])>=5:base_path.insert(hold_i,nearest)
     return true
 
 func road_move(p):
@@ -4736,10 +4886,11 @@ func road_move(p):
         var dist=absi(i-center)
         if closed:dist=mini(dist,n-dist)
         if not closed and i==0:continue
-        var weight=1.0-smoothstep(0,9 if closed else 5,dist)
+        var weight=1.0-smoothstep(0,45 if closed else 140,base_path[i].distance_to(base_path[center]))
         pts2[i]+=(p-hold_start)*weight
     if closed:pts2[n]=pts2[0]
     roads[hold_id]=pts2
+    base_dirty=true
 
 func end_road():
     if bending:paused=previous_pause
@@ -4880,7 +5031,9 @@ func hub_draw():
             var door=pose(b)*frontage(b)
             line(door,hub_point(b),LIGHT,8)
             line(door,hub_point(b),GRAY,4)
-            hub_art(hub_point(b),hubs[b.id])
+            view_pose(hub_point(b),accessory_angles.get("hub"+str(b.id),0.0))
+            hub_art(Vector2.ZERO,hubs[b.id])
+            view_pose(Vector2.ZERO)
         elif tool=="hub":
             hub_art(hub_point(b),hub_kind,true)
             ring(hub_point(b),23,SKY,2)
@@ -4929,10 +5082,14 @@ func apron_surface():
         for side in [-1,1]:line(q+n*side*13-v*14,q+n*side*13+v*10,LIGHT,1.3)
         line(q-v*16,q+v*6,HONEY,1.5)
 
+func bay_pose(id):
+    var center=depot_pos(id) if id<0 else stand_pos(id)
+    var angle=bay_angles.get(id,0.0)
+    return Transform2D(angle,center-center.rotated(angle))
+
 func apron_draw():
     var start=1002 if flanked else 1120
     if pier:start=1320
-    for pos in pads:box(pos.x-25,pos.y-27,50,54,6,Color('c9ceca'))
     var original_count=stand_count-pads.size()
     if compact_field():
         for i in original_count:
@@ -4942,19 +5099,22 @@ func apron_draw():
     for i in stand_count:
         var q=stand_pos(i)
         if tool in ["pad","taxi"] and apron_docks(REMOTE+i).is_empty():icon("taxi",q-Vector2(0,41),CORAL,.65)
+        view_matrix(bay_pose(i))
+        if i>=original_count:box(q.x-25,q.y-27,50,54,6,Color('c9ceca'))
         stroke([q+Vector2(-22,-20),q+Vector2(-22,22),q+Vector2(22,22),q+Vector2(22,-20)],LIGHT,2)
+        view_pose(Vector2.ZERO)
         if retiring.has(i):icon("erase",q,CORAL,.7)
-        if idle_bays.has(i):aircraft(q,PI/2,.74+.13*idle_bays[i],LIGHT)
-        else:line(q+Vector2(0,-18),q+Vector2(0,7),HONEY,2)
+        if idle_bays.has(i):aircraft(q,PI/2+bay_angles.get(i,0.0),.74+.13*idle_bays[i],LIGHT)
+        else:line(bay_pose(i)*(q+Vector2(0,-18)),bay_pose(i)*(q+Vector2(0,7)),HONEY,2)
     for depot_id in depots():
-        view_pose(depot_pos(depot_id)-Vector2(1203,664))
+        view_matrix(bay_pose(depot_id)*Transform2D(0,depot_pos(depot_id)-Vector2(1203,664)))
         box(1155,642,106,55,5,SHADE)
         box(1150,636,106,55,4,GRAY)
         for i in 8:rect(1155+i*12,639,8,47,LIGHT)
         rect(1158,636,90,8,INK)
-        if stand_contact(depot_id)==null:icon("taxi",Vector2(1204,609),CORAL)
         for n in fleet.filter(func(u):return not u.away and u.bay==depot_id).size():disk(Vector2(1175+21*n,665),5,HONEY)
         view_pose(Vector2.ZERO)
+        if stand_contact(depot_id)==null:icon("taxi",depot_pos(depot_id)+Vector2(0,-55).rotated(bay_angles.get(depot_id,0.0)),CORAL)
 
 func period(i):return PERIOD[i]*[1.5,1.0,.65][freq[i]]
 func capacity(i):return LOAD[i]*(levels[i]+1 if i in [1,2] else 1)
@@ -5230,7 +5390,7 @@ func rail_layer():
             if editing_rail and not order:col.a=.52
             disk(q,21,LIGHT)
             ring(q,20,col,3 if s.h!=2 else 1.5)
-            icon("metro" if s.i==3 else ("regional" if s.local else "rail"),q,col,.74)
+            icon("metro" if s.i==3 else ("regional" if s.local else "rail"),q,col,.74,s.get("spin",0.0))
             if editing_rail and rail_selected==s.id:ring(q,28,CORAL,2)
             if not is_live(s.id):disk(q+Vector2(15,-15),5,HONEY)
     for q in exchanges():
@@ -5277,7 +5437,7 @@ func dock(i,p,h):
         roadpath.append(Vector2(720,515))
         stroke(roadpath,LIGHT,10)
         stroke(roadpath,GRAY,6)
-        var d=Vector2(item[2],item[3])
+        var d=Vector2(item[2],item[3]).rotated(accessory_angles.get("port"+str(i),0.0))
         for k in h+1:
             var start=p+d.orthogonal()*(k-h*.5)*14
             line(start,start+d*46,INK,9)
@@ -5374,7 +5534,7 @@ func manage_detail(delta):
         base_view=SubViewport.new()
         base_view.disable_3d=true
         base_view.transparent_bg=true
-        base_view.size=Vector2i(1536,960) if OS.has_feature("web") and DisplayServer.is_touchscreen_available() else Vector2i(2304,1440)
+        base_view.size=Vector2i(1152,720) if OS.has_feature("web") and DisplayServer.is_touchscreen_available() else Vector2i(2304,1440)
         base_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
         add_child(base_view)
         base_canvas=Node2D.new()
@@ -5486,7 +5646,8 @@ func field():
         if mode==3 and terminal==1 and a.g in [0,1,90,91,92]:scale*=.56+.44*clampf((q.distance_to(slot_pos(a.g))-14)/90,0,1)
         if radial.has(a.g):scale*=.56+.44*clampf((q.distance_to(slot_pos(a.g))-14)/90,0,1)
         if a.phase=="fly":scale+=clampf((q.x-800)/1250,0,0.52)
-        aircraft(q,a.dir,scale,LIGHT,not economy or zoom_level>=1.2)
+        var bearing=PI*.5+bay_angles.get(a.g-REMOTE,0.0) if a.g>=REMOTE and a.phase in ["unload","wait","load","hold_exit","shuttle"] else a.dir
+        aircraft(q,bearing,scale,LIGHT,not economy or zoom_level>=1.2)
         if a.phase=="wait" and a.get("service",false) and a.g>=REMOTE and a.remain>10:
             var hall=nearest_hall(q)
             if not hall.is_empty():icon("shuttle",pivot(hall).lerp(q,clampf(1-(a.remain-10)/20,0,1)),HONEY,.65)
@@ -5516,7 +5677,13 @@ func field():
         if saved:button(Vector2(525,807),"resume",30)
     painting=false
     view_pose(Vector2.ZERO)
-    if plan<0 and screen=="play":hud()
+    if plan<0 and screen=="play":
+        hud()
+        if touch_key!="" and not touch_invalid:
+            ring(touch_start,37,SKY,4,minf(1,(Time.get_ticks_msec()-touch_time)/500.0))
+            if touch_build and touch_left_panel:
+                ring(pointer,27,SKY,2)
+                if touch_anchor!=Vector2.INF:disk(camera()*touch_anchor,7,SKY)
 
 func congestion_rules(y):
     label(Vector2(720,y),["滑行时被前机连续挡住 5 秒，记为 1 架拥堵","Blocked by traffic for 5s while taxiing counts as a jam."][lang],22)
@@ -5601,6 +5768,18 @@ func hud():
         if mode==3 or history>=300:picker()
         if mode==3:button(Vector2(1210,151),"mirror",31,mirror_pick,"mirror")
 
+    if tool=="bridge":
+        for i in 3:
+            var q=Vector2(640+i*80,145)
+            disk(q,30,INK if gate_reach==i else LIGHT)
+            var col=LIGHT if gate_reach==i else INK
+            if i==0:icon("bridge",q,col)
+            else:
+                var dist=9 if i==1 else 18
+                line(q-Vector2(dist,0),q+Vector2(dist,0),col,5)
+                disk(q-Vector2(dist,0),5,col)
+                disk(q+Vector2(dist,0),5,HONEY)
+            hits.append([q,32,"reach"+str(i)])
     if tool=="pier":
         sat_controls()
         for i in 3:
@@ -5608,7 +5787,7 @@ func hud():
             disk(pos,29,SKY if spacing==i else LIGHT)
             for j in i+2:disk(pos+Vector2((j-(i+1)*.5)*11,0),3,LIGHT if i==spacing else INK)
             hits.append([pos,30,"space"+str(i)])
-    if tool in ["pad","depot"]:
+    if tool in ["pad","depot"] and preview_active():
         var q=hover.snapped(Vector2(6,6))
         var size=Vector2(110,60) if tool=="depot" else Vector2(50,54)
         view_matrix(camera())
@@ -5686,6 +5865,7 @@ func options():
     if check:return
     cfg.set_value("ui","lang",lang)
     cfg.set_value("ui","sound",sound)
+    cfg.set_value("ui","alternate_input",alternate_input)
     cfg.set_value("ui","size",res)
     cfg.set_value("ui","full",fullscreen())
     cfg.save("user://options.cfg")
@@ -5723,14 +5903,21 @@ func preferences():
     label(Vector2(720,150),["设置","Settings"][lang],45)
     var dims=DisplayServer.window_get_size()
     var titles=[["显示模式","分辨率","语言","音效"],["Display","Resolution","Language","Audio"]][lang]
-    var values=[(["全屏","Fullscreen"] if fullscreen() else ["窗口","Windowed"])[lang],"%d × %d"%[dims.x,dims.y],["简体中文","English"][lang],(["开启","On"] if sound else ["关闭","Off"])[lang]]
+    var values=[(["全屏","Fullscreen"] if fullscreen() else ["窗口","Windowed"])[lang],"%d x %d"%[dims.x,dims.y],["简体中文","English"][lang],(["开启","On"] if sound else ["关闭","Off"])[lang]]
     for i in 4:
-        var y=305+i*105
+        var y=255+i*96
         label(Vector2(515,y),titles[i],26)
         box(715,y-33,350,66,33,LIGHT)
         label(Vector2(890,y),values[i],26)
         areas.append([Rect2(715,y-33,350,66),["wide","resolution","language","audio"][i]])
-    if vault!=null:choice(738,["导出存档","Export saves"][lang],"download_saves")
+    label(Vector2(515,639),["模式","Controls"][lang],26)
+    var controls=["lesson","mouse_input"] if touch_default else ["mouse_input","lesson"]
+    for i in 2:
+        icon(controls[i],Vector2(765+i*250,639),INK if int(alternate_input)==i else GRAY,1.2)
+    box(829,610,122,58,29,SKY if alternate_input else GRAY)
+    disk(Vector2(922 if alternate_input else 858,639),23,LIGHT)
+    areas.append([Rect2(715,602,350,74),"input_swap"])
+    if vault!=null:choice(755,["导出存档","Export saves"][lang],"download_saves")
     else:button(Vector2(720,790),"exit",28)
 
 const GUIDE_TOOLS=["runway","grow","taxi","bridge","apron","taxi"]
@@ -6096,6 +6283,106 @@ func test_edit_controls():
         first.pressed=false
         touch_input(first)
         assert(fingers.is_empty() and not pinching and not drag and pan_drag==0)
+    mode=3
+    begin()
+    areas.clear()
+    activate("layout")
+    hits=[[Vector2(680,151),35,"shape4"]]
+    touch_default=true
+    alternate_input=false
+    assert(drag_controls())
+    activate("input_swap")
+    assert(not drag_controls())
+    activate("input_swap")
+    for attempt in 3:
+        var held=attempt!=0
+        var finger=InputEventScreenTouch.new()
+        finger.position=Vector2(680,151)
+        finger.pressed=true
+        game_input(finger)
+        if held:touch_time-=550
+        check_touch_hold()
+        assert(touch_build==held)
+        var slide=InputEventScreenDrag.new()
+        slide.position=camera()*center
+        game_input(slide)
+        assert(buildings().is_empty())
+        finger.position=slide.position
+        finger.pressed=false
+        finger.canceled=attempt==1
+        game_input(finger)
+        assert(buildings().size()==int(attempt==2))
+        assert(fingers.is_empty() and touch_key=="" and not touch_build)
+    assert(design(buildings()[0])[0]==4)
+    begin()
+    hits.clear()
+    layout_click(center)
+    layout_click(Vector2(900,570))
+    activate("relocate")
+    test_drag(camera()*Vector2(900,570),camera()*Vector2(760,570))
+    assert(buildings()[1].p.distance_to(Vector2(760,570))<2)
+    var ev=InputEventKey.new()
+    ev.ctrl_pressed=true
+    ev.pressed=true
+    ev.keycode=KEY_RIGHT
+    game_input(ev)
+    assert(absf(angles[editing]-deg_to_rad(5))<.001)
+    pads=[Vector2(1100,500)]
+    stand_count=1
+    test_click(camera()*pads[0])
+    game_input(ev)
+    assert(absf(bay_angles[0]-deg_to_rad(5))<.001)
+    ev.shift_pressed=true
+    game_input(ev)
+    assert(pads[0]==Vector2(1104,500))
+    finish_edit()
+    save_run()
+    load_run()
+    assert(absf(bay_angles[0]-deg_to_rad(5))<.001)
+    begin()
+    layout_click(center)
+    layout_click(Vector2(980,570))
+    activate("pier")
+    hits=[[Vector2(555,145),29,"corridor"]]
+    var link=InputEventScreenTouch.new()
+    link.position=hits[0][0]
+    link.pressed=true
+    game_input(link)
+    touch_time-=550
+    var stroke_event=InputEventScreenDrag.new()
+    stroke_event.position=camera()*center
+    game_input(stroke_event)
+    stroke_event.position=camera()*Vector2(980,570)
+    game_input(stroke_event)
+    assert(halls_linked.is_empty())
+    link.position=stroke_event.position
+    link.pressed=false
+    game_input(link)
+    assert(halls_linked.size()==1)
+    var obstacles=[[Vector2(400,600),Vector2(1040,600)]]
+    var route=road_route(MID,Vector2.DOWN,obstacles)
+    for j in route.size()-1:assert(road_clear(route[j],route[j+1],obstacles))
+    touch_default=false
+    assert(not drag_controls())
+    begin()
+    areas.clear()
+    hits.clear()
+    activate("layout")
+    activate("shape4")
+    assert(chosen==4 and buildings().is_empty())
+    test_click(camera()*center)
+    assert(buildings().size()==1 and design(buildings()[0])[0]==4)
+    activate("bridge")
+    activate("reach2")
+    assert(bridge_proposal(center+Vector2(0,-45)).data.len==54)
+    var slot=slot_pos(slot_list()[0])
+    var ghost=bridge_proposal(slot)
+    assert(not ghost.is_empty() and ghost.ok)
+    test_click(camera()*slot)
+    assert(gates.size()==1 and slot_pos(gates.keys()[0]).distance_to(ghost.q)<.01)
+    activate("input_swap")
+    assert(drag_controls())
+    activate("input_swap")
     print("EDIT AND TOUCH OK")
 
 func test_satellite_loop():
@@ -7209,6 +7496,22 @@ func test_run():
     get_tree().quit()
 
 func pick_object(p):
+    active_arm=-1
+    for other in buildings():
+        if p.distance_to(pivot(other))<16/zoom_level and other.id!=editing:
+            lane_selection=[]
+            picked=[]
+            editing=other.id
+            move_anchor=p-other.p
+            gesture=12
+            return
+    turn_offset=0.0
+    var active=object_center()
+    if active!=Vector2.INF and p.distance_to(object_handle())<26/zoom_level:
+        turn_offset=(p-active).angle()
+        gesture=21
+        return
+    object_angle=-PI/2-view_angle
     if not lane_selection.is_empty() and p.distance_to(lane_handle())<26/zoom_level:
         var c=lane_selection[1]
         var group=lane_selection[0]
@@ -7221,8 +7524,9 @@ func pick_object(p):
     picked=[]
     blocked=false
     var b=focus()
-    if not had_lane and not b.is_empty() and p.distance_to(pivot(b)+Vector2.from_angle(angles.get(editing,0.0))*radius_of(b))<maxf(20,23/zoom_level):
+    if active==Vector2.INF and not had_lane and not b.is_empty() and p.distance_to(pivot(b)+Vector2.from_angle(angles.get(editing,0.0))*maxf(radius_of(b),78/zoom_level))<26/zoom_level:
         gesture=10
+        turn_offset=wrapf((p-pivot(b)).angle()-angles.get(editing,0.0),-PI,PI)
         return
     for w in wings:
         if p.distance_to(wing_node(w,w.n))<maxf(12,16/zoom_level):
@@ -7238,6 +7542,7 @@ func pick_object(p):
             var arm=arm_at(hall1,p,true)
             if arm>=0:
                 editing=hall1.id
+                active_arm=arm
                 gesture=arm
                 return
         for part in panels(hall1):
@@ -7257,11 +7562,11 @@ func pick_object(p):
             picked=["gate",k]
             return
     for j in pads.size():
-        if pads[j].distance_to(p)<30:
+        if Rect2(pads[j]-Vector2(25,27),Vector2(50,54)).has_point(bay_pose(j).affine_inverse()*p):
             picked=["pad",j,p-pads[j]]
             return
     for id in depots():
-        if depot_pos(id).distance_to(p)<50:
+        if Rect2(depot_pos(id)-Vector2(54,29),Vector2(108,58)).has_point(bay_pose(id).affine_inverse()*p):
             picked=["depot",id,p-depot_pos(id)]
             return
     for s in rail_nodes:
@@ -7315,18 +7620,8 @@ func reposition(p):
                         if pt1.distance_to(target)<best:
                             best=pt1.distance_to(target)
                             snap_root=pt1
-                    if snap_root==null:return
-                    target=snap_root
+                    if snap_root!=null:target=snap_root
                 for i in nodes.size():nodes[i]+=target-w.root
-            for i in w.n:
-                if not pier_clear(nodes[i],nodes[i+1],w.owner):return
-                for other in wings:
-                    if other==w:continue
-                    for j in other.n:
-                        var a=wing_node(other,j)
-                        var b=wing_node(other,j+1)
-                        var pair=Geometry2D.get_closest_points_between_segments(nodes[i],nodes[i+1],a,b)
-                        if pair[0].distance_to(pair[1])<22 and pair[0].distance_to(nodes[0])>22:return
             w.root=nodes[0]
             w.nodes=nodes.slice(1)
             w.step=nodes[-1]-nodes[-2]
@@ -7337,23 +7632,20 @@ func reposition(p):
             gates.erase(item)
             var prop=bridge_proposal(p)
             gates[item]=size
-            if prop.is_empty() or not prop.ok:return
+            if prop.is_empty():return
             manual[item]=prop.data
         "pad":pads[item]=p-picked[2]
         "depot":
             if item==-1:depot=p-picked[2]
             else:more_depots[item]=p-picked[2]
         "rail":
-            if not rail_allowed(p,p+Vector2(.1,.1),item.h):return
-            for e in tracks:
-                if e.station==item.id and not rail_allowed(border_port(e.src),p,item.h):return
             item.p=p
         "hub":hub_offsets[item.id]=pose(item).affine_inverse()*p-frontage(item)
         "port":
             var previous=plan
             plan=item
             var dest=locate(p)
-            var valid=valid_site(dest)
+            var valid=dest!=Vector2.ZERO
             plan=previous
             if not valid:return
             sitepos[item]=dest
@@ -7385,12 +7677,329 @@ func reposition(p):
             var a=p-picked[2]
             var b=a+ab[1]-ab[0]
             if not WORLD.has_point(a) or not WORLD.has_point(b):return
-            for hall1 in buildings():
-                if overlaps([capsule(a,b,22)],panels(hall1)):return
-            for w in wings:
-                for i in w.n:
-                    var pair=Geometry2D.get_closest_points_between_segments(a,b,wing_node(w,i),wing_node(w,i+1))
-                    if pair[0].distance_to(pair[1])<33:return
             axes[item]=[a,b]
     blocked=false
     if picked[0] not in ["lane","turn_lane"]:refresh_slots()
+
+var turn_offset=0.0
+var object_angle=0.0
+var active_arm=-1
+var accessory_angles={}
+
+func object_center():
+    if not relocating or picked.is_empty():return Vector2.INF
+    var item=picked[1]
+    match picked[0]:
+        "pad":return pads[item]
+        "depot":return depot_pos(item)
+        "axis":return axis(item)[0].lerp(axis(item)[1],.5)
+        "wing","tip":return item.root
+        "gate":return roots.get(item,slot_pos(item)+Vector2(0,46))
+        "rail":return item.p
+        "hub":return hub_point(item)
+        "port":return sitepos[item]
+    return Vector2.INF
+
+func object_handle():
+    return object_center()+Vector2.from_angle(object_angle)*82/zoom_level
+
+func transform_object(turn,delta):
+    var center=object_center()
+    if center==Vector2.INF or not WORLD.has_point(center+delta):return
+    var item=picked[1]
+    object_angle+=turn
+    match picked[0]:
+        "pad","depot":
+            var key=item if picked[0]=="depot" else stand_count-pads.size()+item
+            bay_angles[key]=wrapf(bay_angles.get(key,0.0)+turn,-PI,PI)
+            if key>=0:pads[item]+=delta
+            elif key==-1:depot+=delta
+            else:more_depots[key]+=delta
+        "axis":
+            var ab=axis(item)
+            var a=center+delta+(ab[0]-center).rotated(turn)
+            var b=center+delta+(ab[1]-center).rotated(turn)
+            if WORLD.has_point(a) and WORLD.has_point(b):axes[item]=[a,b]
+        "wing","tip":
+            var path=wing_path(item)
+            for j in path.size():path[j]=center+delta+(path[j]-center).rotated(turn)
+            item.root=path[0]
+            item.nodes=path.slice(1)
+            item.step=item.step.rotated(turn)
+            item.offset=item.get("offset",Vector2(42*item.side,-8)).rotated(turn)
+            item.free=true
+        "gate":
+            var tip=center+(slot_pos(item)-center).rotated(turn)+delta
+            var closest=edge_near(center+delta,80)
+            if closest.is_empty():return
+            var v=closest[3]-closest[2]
+            var base=Geometry2D.get_closest_point_to_segment(center+delta,closest[2],closest[3])
+            manual[item]={"id":closest[0],"segment":closest[1],"u":base.distance_to(closest[2])/maxf(1,v.length()),"a":v.angle_to(tip-base),"len":clampf(base.distance_to(tip),18,65)}
+        "rail":
+            item.p+=delta
+            item.spin=item.get("spin",0.0)+turn
+        "hub":
+            var key="hub"+str(item.id)
+            accessory_angles[key]=accessory_angles.get(key,0.0)+turn
+            hub_offsets[item.id]=pose(item).affine_inverse()*(center+delta)-frontage(item)
+        "port":
+            var key="port"+str(item)
+            accessory_angles[key]=accessory_angles.get(key,0.0)+turn
+            if delta!=Vector2.ZERO:
+                var step=INF
+                var dest=sitepos[item]
+                for entry in coasts[str(site)]:
+                    var diff=pt(entry)-sitepos[item]
+                    if diff.dot(delta)>0 and diff.length()<step:
+                        dest=pt(entry)
+                        step=diff.length()
+                sitepos[item]=dest
+    base_dirty=true
+    if picked[0] in ["wing","tip","gate"]:refresh_slots()
+
+func object_shortcut(e):
+    if not (e is InputEventKey and e.pressed and e.ctrl_pressed and editable()):return false
+    var vectors={KEY_LEFT:Vector2.LEFT,KEY_UP:Vector2.UP,KEY_RIGHT:Vector2.RIGHT,KEY_DOWN:Vector2.DOWN}
+    if not vectors.has(e.keycode):return false
+    if tool=="geometry" and not relocating:return true
+    if not relocating:
+        start_edit(true)
+        pick_object(world_pos(pointer))
+        gesture=-1
+        end_road()
+    var delta=vectors[e.keycode].rotated(-view_angle)*4.0 if e.shift_pressed else Vector2.ZERO
+    var turn=0.0 if e.shift_pressed else deg_to_rad(-5 if e.keycode in [KEY_LEFT,KEY_UP] else 5)
+    if not lane_selection.is_empty():
+        var group=lane_selection[0]
+        var c=lane_selection[1]
+        var changes=[]
+        for i in range(group[0],group[0]+group[1]):
+            var ab=[]
+            for v in segments[i]:
+                var next=c+delta+(v-c).rotated(turn)
+                if not WORLD.has_point(next):return true
+                ab.append(next)
+            changes.append(ab)
+        for i in changes.size():segments[group[0]+i]=changes[i]
+        lane_selection[1]+=delta
+        lane_angle+=turn
+        taxi_lines.clear()
+    elif object_center()!=Vector2.INF:
+        transform_object(turn,delta)
+    elif not focus().is_empty():
+        var b=focus()
+        if active_arm>=0 and active_arm<rays(b).size():
+            gesture=active_arm
+            twist(pivot(b)+(arm_pos(b,active_arm)-pivot(b)).rotated(turn)+delta)
+        elif e.shift_pressed:
+            move_anchor=Vector2.ZERO
+            move_hall(b,b.p+delta)
+        else:
+            gesture=10
+            turn_offset=0.0
+            twist(pivot(b)+Vector2.from_angle(angles.get(b.id,0.0)+turn)*radius_of(b))
+    gesture=-1
+    queue_redraw()
+    return true
+
+
+var touch_key=""
+var touch_build=false
+var touch_invalid=false
+var touch_left_panel=false
+var touch_anchor=Vector2.INF
+var touch_rest=Vector2.INF
+var rest_since=0
+var old_tool=""
+var old_choice=-1
+var old_corridor=false
+var old_spacing=0
+var old_taxi=false
+var old_mirror=false
+var old_hub=0
+var old_pause=false
+
+func touch_map_drag_only(pos):
+    if not drag_controls():return false
+    if not editable() or tool not in ["layout","pad","depot","bridge","hub","pier","strip","taxi"]:return false
+    if tool=="layout" and mirror_pick:return false
+    if tool=="pier" and not sat_at(world_pos(pos)).is_empty():return false
+    for h in hits:
+        if pos.distance_to(h[0])<=h[1]:return false
+    for a in areas:
+        if a[0].has_point(pos):return false
+    return true
+
+func clear_touch_build():
+    if touch_build:
+        sketch=[]
+        edit_strip=-1
+        pier_origin=Vector2.INF
+        draw_path=[]
+        taxi_samples=[]
+        drag=false
+        tool=old_tool
+        chosen=old_choice
+        corridor=old_corridor
+        spacing=old_spacing
+        straight_taxi=old_taxi
+        mirror_pick=old_mirror
+        hub_kind=old_hub
+        gate_reach=old_gate_reach
+        paused=old_pause
+    touch_key=""
+    touch_build=false
+    touch_invalid=false
+    touch_left_panel=false
+    touch_anchor=Vector2.INF
+    touch_rest=Vector2.INF
+
+func check_touch_hold():
+    if touch_key=="" or touch_invalid or fingers.size()!=1:return
+    var now=Time.get_ticks_msec()
+    if not touch_build:
+        if now-touch_time<500:
+            queue_redraw()
+            return
+        old_tool=tool
+        old_choice=chosen
+        old_corridor=corridor
+        old_spacing=spacing
+        old_taxi=straight_taxi
+        old_mirror=mirror_pick
+        old_hub=hub_kind
+        old_gate_reach=gate_reach
+        old_pause=paused
+        var key=touch_key
+        if key.begins_with("shape"):
+            if not hall_credit() or (mode!=3 and history<300):
+                touch_invalid=true
+                cue("warn")
+                return
+            tool="layout"
+            chosen=int(key.right(1))
+            mirror_pick=false
+        elif key.begins_with("reach"):
+            gate_reach=int(key.right(1))
+        elif key.begins_with("hut"):
+            hub_kind=int(key.right(1))
+        elif key.begins_with("space"):
+            spacing=int(key.right(1))
+            if tool=="pier":corridor=false
+        elif key=="corridor":
+            corridor=true
+        elif key in ["free_taxi","straight_taxi"]:
+            straight_taxi=key=="straight_taxi"
+        else:
+            var action="strip" if key=="parallel" else key
+            if tool!=action:activate(action)
+            if tool!=action:
+                touch_invalid=true
+                return
+        touch_build=true
+        paused=true
+        cue("ping")
+        pointer=touch_start
+        hover=world_pos(pointer)
+        queue_redraw()
+    elif touch_left_panel and touch_anchor==Vector2.INF and tool in ["taxi","strip","pier"] and touch_rest!=Vector2.INF and now-rest_since>=260:
+        if tool=="pier" and edge_near(hover,48).is_empty():return
+        touch_anchor=hover
+        if tool=="pier":pier_origin=hover
+        if tool=="taxi":
+            drag_from=hover
+            taxi_samples=[hover]
+        cue("ping")
+        queue_redraw()
+
+func drag_preview(pos):
+    pointer=pos
+    hover=world_pos(pos)
+    touch_left_panel=pos.distance_to(touch_start)>44 and pos.y>90 and pos.y<BOTTOM-46
+    if not touch_left_panel:
+        touch_rest=Vector2.INF
+        return
+    if touch_rest==Vector2.INF or pos.distance_to(touch_rest)>14:
+        touch_rest=pos
+        rest_since=Time.get_ticks_msec()
+    var dir=Vector2.RIGHT.rotated(-view_angle)
+    if tool=="pier" and touch_anchor==Vector2.INF and corridor:
+        var edge=edge_near(hover,45)
+        if not edge.is_empty():
+            touch_anchor=Geometry2D.get_closest_point_to_segment(hover,edge[2],edge[3])
+            pier_origin=touch_anchor
+    if tool=="strip":
+        if sketch.is_empty():
+            edit_strip=axes.size()
+            for j in axes.size():
+                if not strip_on(j):
+                    edit_strip=j
+                    break
+        sketch=[hover-dir*240,hover+dir*240,false] if touch_anchor==Vector2.INF or hover.distance_to(touch_anchor)<12 else [touch_anchor,hover,false]
+    if tool=="taxi":
+        if touch_anchor==Vector2.INF or hover.distance_to(touch_anchor)<6:draw_path=[hover-dir*48,hover+dir*48]
+        else:draw_path=taxi_stroke(hover)
+    queue_redraw()
+
+func drop_build(pos):
+    drag_preview(pos)
+    if not touch_left_panel:return
+    for h in hits:
+        if pos.distance_to(h[0])<=h[1]:return
+    match tool:
+        "layout":layout_click(hover)
+        "bridge":bridge_click(hover)
+        "pad","depot":support_click(hover.snapped(Vector2(6,6)))
+        "hub":hub_press(hover)
+        "pier":
+            if touch_anchor!=Vector2.INF and hover.distance_to(touch_anchor)>24:
+                if corridor:cue("link" if build_corridor(touch_anchor,hover) else "warn")
+                else:join_pier(touch_anchor,hover)
+            elif not corridor:pier_click(hover)
+            else:cue("warn")
+        "strip":finish_strip(sketch[1])
+        "taxi":
+            if not commit(draw_path):cue("warn")
+    touch_build=false
+    sketch=[]
+    draw_path=[]
+    taxi_samples=[]
+    pier_origin=Vector2.INF
+    base_dirty=true
+
+func touch_construction(e):
+    if e is InputEventScreenTouch and e.pressed:
+        if not fingers.is_empty():
+            clear_touch_build()
+            return false
+        if not editable() or tool=="geometry":return false
+        for h in hits:
+            if e.position.distance_to(h[0])>h[1]:continue
+            var k=h[2]
+            if k in ["pad","depot","bridge","strip","parallel","taxi","straight_taxi","free_taxi","corridor","hub"] or k.begins_with("shape") or k.begins_with("hut") or k.begins_with("reach") or (k.begins_with("space") and tool=="pier") or (k=="layout" and mode!=3 and history<300):
+                touch_key=k
+            break
+        return false
+    if touch_key=="" or not fingers.has(e.index):return false
+    if e is InputEventScreenTouch and e.canceled:
+        cancel_pointer()
+        return true
+    check_touch_hold()
+    if e is InputEventScreenDrag:
+        fingers[e.index]=e.position
+        if not touch_build and not touch_invalid and touch_key in ["pad","depot","bridge","strip","parallel","layout"] and touch_start.distance_to(e.position)>12:
+            touch_time-=500
+            check_touch_hold()
+        if touch_build:drag_preview(e.position)
+        elif touch_start.distance_to(e.position)>22:touch_invalid=true
+        return true
+    if not e.pressed:
+        fingers.erase(e.index)
+        var tapped=not touch_build and not touch_invalid and touch_start.distance_to(e.position)<22
+        if touch_build and touch_left_panel:drop_build(e.position)
+        clear_touch_build()
+        if tapped:
+            touch_mouse(touch_start,true)
+            touch_mouse(e.position,false)
+        queue_redraw()
+    return true

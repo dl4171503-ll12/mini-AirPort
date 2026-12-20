@@ -166,6 +166,9 @@ func _ready():
     if not check:
         if OS.has_feature("web"):vault=JavaScriptBridge.get_interface("MiniAirportVault")
         restore_database()
+    if OS.has_feature("web"):
+        cancel_callback=JavaScriptBridge.create_callback(cancel_pointer)
+        JavaScriptBridge.get_interface("window").miniAirportCancel=cancel_callback
     get_viewport().size_changed.connect(fit_window)
     fit_window()
     home()
@@ -338,6 +341,8 @@ func reset():
     corridor=false
     extras=[]
     wings=[]
+    roof_paths=[]
+    sat_group={}
     manual={}
     manual_seq=1000000
     selected_sat=-1
@@ -764,6 +769,33 @@ func focus():
 var relocating=false
 var move_backup={}
 var picked=[]
+var lane_selection=[]
+var lane_angle=0.0
+
+func lane_center(group):
+    var lo=segments[group[0]][0]
+    var hi=lo
+    for i in range(group[0],group[0]+group[1]):
+        for v in segments[i]:
+            lo=lo.min(v)
+            hi=hi.max(v)
+    return (lo+hi)*.5
+
+func lane_handle():
+    return lane_selection[1]+Vector2.from_angle(lane_angle)*86/zoom_level
+
+func lane_ui():
+    var c=lane_selection[1]
+    var handle=lane_handle()
+    var group=lane_selection[0]
+    for j in range(group[0],group[0]+group[1]):
+        line(segments[j][0],segments[j][1],SKY,5/zoom_level)
+    ring(c,86/zoom_level,Color(SKY,.55),2/zoom_level)
+    disk(c,6/zoom_level,SKY)
+    disk(handle,21/zoom_level,CORAL if blocked else SKY)
+    icon("reset",handle,LIGHT,.75/zoom_level)
+    edit_actions()
+
 func start_edit(position_only=false):
     if not position_only and (buildings().is_empty() or (mode!=3 and renew<=0)):
         cue("warn")
@@ -771,6 +803,7 @@ func start_edit(position_only=false):
     paused=true
     tool="geometry"
     gesture=-1
+    lane_selection=[]
     relocating=position_only
     picked=[]
     move_backup={}
@@ -1033,6 +1066,9 @@ func edit_actions():
     button(Vector2(1360,60),"confirm",36,true,"apply_edit")
 
 func edit_ui():
+    if relocating and not lane_selection.is_empty():
+        lane_ui()
+        return
     var b=focus()
     if relocating:
         for w in wings:
@@ -1227,7 +1263,13 @@ func join_pier(p,q):
     var owner=e[0]
     for w in wings:
         if owner==w.id:owner=w.owner
-    if owner<0 and room.is_empty():
+    if owner<0:
+        if not room.is_empty():
+            var dest=edge_near(q,20)
+            if dest.is_empty() or (dest[0]==e[0] and dest[1]==e[1]):return
+            q=Geometry2D.get_closest_point_to_segment(q,dest[2],dest[3])
+            for tip in [dest[2],dest[3]]:
+                if q.distance_to(tip)<9:q=tip
         for w in wings:
             if w.id==e[0]:
                 var from=wing_node(w,w.n)
@@ -1283,11 +1325,16 @@ func build_corridor(p,q):
         if edge.is_empty():return false
         var point=Geometry2D.get_closest_point_to_segment(at,edge[2],edge[3])
         anchors.append([edge[0],edge[1],point.distance_to(edge[2])/maxf(.01,edge[2].distance_to(edge[3]))])
-    if anchors[0][0]==anchors[1][0]:return false
+    if anchors[0][0]==anchors[1][0] and (satellite(anchors[0][0]).is_empty() or anchors[0][1]==anchors[1][1]):return false
     var a=endpoint(anchors[0])
     var b=endpoint(anchors[1])
     var distance=a.distance_to(b)
     if distance<1 or (mode!=3 and distance>link_stock+.001):return false
+    for existing in halls_linked:
+        var x=endpoint(existing[0])
+        var y=endpoint(existing[1])
+        if x==null or y==null:continue
+        if (x.distance_to(a)<2 and y.distance_to(b)<2) or (x.distance_to(b)<2 and y.distance_to(a)<2):return false
     for r in axes.size():
         if not strip_on(r):continue
         var ab=axis(r)
@@ -1295,6 +1342,7 @@ func build_corridor(p,q):
         if pair[0].distance_to(pair[1])<31:return false
     if mode!=3:link_stock=maxf(0,link_stock-distance)
     halls_linked.append(anchors)
+    refresh_slots()
     base_dirty=true
     return true
 
@@ -1313,7 +1361,7 @@ func sat_links():
             stroke([w.link_from,w.root],INK,17)
             stroke([w.link_from,w.root],LIGHT,14)
             dashed(w.link_from,w.root,GRAY,2,6)
-        if w.owner!=-1 or buildings().is_empty():continue
+        if w.owner!=-1 or buildings().is_empty() or sat_group.get(w.id,w.id)!=w.id:continue
         var a=w.root.lerp(wing_node(w,1),.5)
         var end=pivot(nearest_hall(a))
         if w.get("mono",false):
@@ -1327,11 +1375,48 @@ func sat_links():
 
 func transfer_delay(k):
     if k>=REMOTE:return 20.0
-    var w=satellite(gate_owner(k))
+    var owner=gate_owner(k)
+    var w=satellite(sat_group.get(owner,owner))
     if w.is_empty():return 0.0
     return 8.0 if w.get("mono",false) else 20.0
 
+var roof_paths=[]
+var sat_group={}
+
+func rebuild_roofs():
+    roof_paths=[]
+    sat_group={}
+    var edges=[]
+    var silver=[INK,LIGHT,Color("acc3d0")]
+    var tile=[INK,Color("c96148"),Color("e58b67")]
+    for w in wings:
+        var path=wing_path(w)
+        roof_paths.append([path,tile if red_roof(w.owner) else silver,[23,19,6]])
+        if w.owner==-1:
+            sat_group[w.id]=w.id
+            for j in w.n:edges.append([w.id,path[j],path[j+1]])
+    for anchors in halls_linked:
+        var a=endpoint(anchors[0])
+        var b=endpoint(anchors[1])
+        if a==null or b==null:continue
+        roof_paths.append([[a,b],silver,[17,13,4]])
+        for anchor in anchors:
+            if sat_group.has(anchor[0]):edges.append([anchor[0],a,b])
+    if sat_group.size()<2:return
+    for i in edges.size():
+        var a=edges[i]
+        for j in i:
+            var b=edges[j]
+            var root_a=sat_group[a[0]]
+            var root_b=sat_group[b[0]]
+            if root_a==root_b:continue
+            var pair=Geometry2D.get_closest_points_between_segments(a[1],a[2],b[1],b[2])
+            if pair[0].distance_squared_to(pair[1])>4:continue
+            for id in sat_group:
+                if sat_group[id]==maxi(root_a,root_b):sat_group[id]=mini(root_a,root_b)
+
 func refresh_slots():
+    rebuild_roofs()
     rebuild_concourses()
     invalidate_taxi()
     mouths.clear()
@@ -1714,6 +1799,8 @@ func clear_building(id):
         elif w.owner==id or w.id==id:
             purge_manual(w.id)
             wings.erase(w)
+    for anchors in halls_linked.duplicate():
+        if endpoint(anchors[0])==null or endpoint(anchors[1])==null:halls_linked.erase(anchors)
     refresh_slots()
     for k in gates.keys():
         if k not in slot_list():gates.erase(k)
@@ -1749,32 +1836,20 @@ func draw_buildings():
             rect(x+6+i*72,p.y+5,60,6,Color("d7ddda"))
         rect(p.x-19,p.y+14,38,5,LIGHT)
     view_pose(Vector2.ZERO)
-    for w in wings:
-        var old=red_roof(w.owner)
-        var skin=Color("c96148") if old else LIGHT
-        var ridge=Color("e58b67") if old else Color("acc3d0")
-        var path=wing_path(w)
-        for layer in [[INK,23],[skin,19],[ridge,6]]:
-            for i in w.n:
-                if path[i].distance_squared_to(path[i+1])>.01:line(path[i],path[i+1],layer[0],layer[1])
-            for node in path:disk(node,layer[1]*.5,layer[0])
-        for i in w.n:
-            var q=wing_node(w,i+1)
-            disk(q,11,INK)
-            disk(q,9,skin)
-            disk(q,5,GRAY if old else Color("89a8b9"))
+    # Paint each layer across the full network so intersections share a continuous roof.
+    for layer in 3:
+        for path in roof_paths:
+            var color=path[1][layer]
+            var width=path[2][layer]
+            var points=path[0]
+            for i in range(1,points.size()):
+                if points[i-1].distance_squared_to(points[i])>.01:line(points[i-1],points[i],color,width)
+            for node in points:disk(node,width*.5,color)
     for b in buildings():
         if designs.has(b.id):
             view_matrix(pose(b))
             paint_roof(b)
             view_pose(Vector2.ZERO)
-    for anchors in halls_linked:
-        var a=endpoint(anchors[0])
-        var b=endpoint(anchors[1])
-        if a==null or b==null:continue
-        stroke([a,b],INK,17)
-        stroke([a,b],LIGHT,13)
-        dashed(a,b,SKY,3,6)
     for pair in concourses:
         stroke(pair,INK,16)
         stroke(pair,LIGHT,12)
@@ -3223,6 +3298,7 @@ func simulate(delta):
 
 const SAVE_KEYS="site mode manual_start straight_taxi manual manual_seq hubs hub_offsets rail_nodes tracks transferred station_seq roads angles lengths branches reach_lengths stages axes lose flanked previous_grid designs pads retiring depot more_depots link_stock halls_linked extras wings next_id sitepos levels freq transit waiting carried clock day days daily history pax primary runway second shift shift_y terminal facade styled hangar stored parked fleet outbound dispatch_at flown stand_count bridges stock permits gifts hall_tokens depot_tokens pad_tokens length_tokens legacy_tokens extension piers pier renew segments gates planes cooldown demand pending spawn_id undo speed"
 var vault=null
+var cancel_callback
 var versions=[]
 var revision_page=false
 var delete_path=""
@@ -3392,19 +3468,25 @@ func load_run(recovered={}):
     paused=true
     update_camera()
 
+func cancel_pointer(_args=null):
+    end_road()
+    gesture=-1
+    drag=false
+    dragging_hall=false
+    draw_path=[]
+    pier_origin=Vector2.INF
+    sketch=[]
+    rail_src=-1
+    pan_drag=0
+    fingers.clear()
+    touch_active=false
+    touch_pan=false
+    pinching=false
+
 func _notification(what):
     if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
-        end_road()
-        gesture=-1
-        drag=false
-        draw_path=[]
-        pier_origin=Vector2.INF
-        sketch=[]
-        rail_src=-1
+        cancel_pointer()
         checkpoint()
-        pan_drag=0
-        fingers.clear()
-        pinching=false
     if what==NOTIFICATION_WM_CLOSE_REQUEST:
         save_run()
 
@@ -3458,7 +3540,8 @@ func activate(key):
     if key in ["bus_service","mono_service"]:
         var room=satellite(selected_sat)
         if tool=="pier" and not room.is_empty() and not buildings().is_empty():
-            room.mono=key=="mono_service"
+            for w in wings:
+                if sat_group.get(w.id,w.id)==sat_group.get(room.id,room.id):w.mono=key=="mono_service"
             cue("link")
         return
     if key=="hub":
@@ -3870,12 +3953,22 @@ func erase_at(p,preview):
         if preview:
             line(target[0],target[1],CORAL,15)
             return
+        var idx=segments.find(target)
         var keep=segments.duplicate()
-        keep.erase(target)
+        keep.remove_at(idx)
+        var groups=[]
+        for entry in undo:
+            var first=entry[0]
+            var count=entry[1]
+            if idx<first:groups.append([first-1,count])
+            elif idx>=first+count:groups.append(entry)
+            else:
+                if idx>first:groups.append([first,idx-first])
+                if idx+1<first+count:groups.append([idx,first+count-idx-1])
         segments=[]
         invalidate_taxi()
         graph={}
-        undo=[]
+        undo=groups
         for e in keep:link(e[0],e[1])
         rebuild_junctions()
         if mode in [1,2]:stock+=1
@@ -4023,6 +4116,8 @@ func view_pose(p,rot=0.0,scale1=Vector2.ONE):
 var visible_half=MID
 
 func fit_window():
+    if get_viewport_rect().size.x<1 or get_viewport_rect().size.y<1:return
+    cancel_pointer()
     visible_half=get_viewport_rect().size*.5
     position=visible_half-MID
     if editable():update_camera()
@@ -4080,6 +4175,10 @@ func touch_mouse(pos,down):
 
 func touch_input(e):
     if e is InputEventScreenTouch:
+        if e.canceled:
+            cancel_pointer()
+            return
+        if not e.pressed and not fingers.has(e.index):return
         if e.pressed:
             fingers[e.index]=e.position
             if fingers.size()==1:
@@ -4172,9 +4271,10 @@ func handle_view(e):
     return false
 
 func _input(event):
+    var camera_only=pinching or touch_pan
     game_input(event.xformed_by(Transform2D(0,-position)))
     if event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT:checkpoint()
-    elif event is InputEventScreenTouch and not event.pressed and fingers.is_empty():checkpoint()
+    elif event is InputEventScreenTouch and not event.pressed and not event.canceled and not camera_only and fingers.is_empty():checkpoint()
     elif event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode==KEY_Z:checkpoint()
 
 func game_input(event):
@@ -4818,6 +4918,7 @@ func apron_surface():
             line(wing_node(w,j),wing_node(w,j+1),slab,66)
             disk(wing_node(w,j),33,slab)
             disk(wing_node(w,j+1),33,slab)
+            if w.owner==-1 and not gates.has(k) and tool!="bridge":continue
             line(wing_node(w,j+1),slot_pos(k),slab,60)
             disk(slot_pos(k),30,slab)
     for k in slot_list():
@@ -5273,7 +5374,7 @@ func manage_detail(delta):
         base_view=SubViewport.new()
         base_view.disable_3d=true
         base_view.transparent_bg=true
-        base_view.size=Vector2i(2304,1440)
+        base_view.size=Vector2i(1536,960) if OS.has_feature("web") and DisplayServer.is_touchscreen_available() else Vector2i(2304,1440)
         base_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
         add_child(base_view)
         base_canvas=Node2D.new()
@@ -5317,9 +5418,12 @@ func airport_base():
                 taxi_lines.append(e[0])
                 taxi_lines.append(e[1])
         brush.draw_multiline(taxi_lines,GRAY,16,true)
-        for v in graph:
-            if graph[v].size()==2 and graph[v][0]+graph[v][1]==v*2:continue
-            disk(v,8,GRAY)
+        if relocating:
+            for point in taxi_lines:disk(point,8,GRAY)
+        else:
+            for v in graph:
+                if graph[v].size()==2 and graph[v][0]+graph[v][1]==v*2:continue
+                disk(v,8,GRAY)
         brush.draw_multiline(taxi_lines,Color("ffe19a"),1.8,true)
     if not drawing_base and draw_path.size()>=2:stroke(draw_path,CORAL,6)
     if custom_air():draw_axes()
@@ -5361,7 +5465,7 @@ func field():
             disk(hold_start,10,LIGHT)
             ring(hold_start,12,SKY,3,minf(1,hold_time/.37))
         for w in wings:
-            if w.owner==-1 and w.get("mono",false) and not buildings().is_empty():
+            if w.owner==-1 and sat_group.get(w.id,w.id)==w.id and w.get("mono",false) and not buildings().is_empty():
                 var a=w.root.lerp(wing_node(w,1),.5)
                 var q=a.lerp(pivot(nearest_hall(a)),.5-.5*cos(clock*PI/8))
                 box(q.x-12,q.y-6,24,12,5,SKY)
@@ -5973,7 +6077,63 @@ func test_edit_controls():
     save_run()
     load_run()
     assert(axis(0)[0].distance_to(Vector2(360,230))<1 and graph.size()>0)
+    activate("relocate")
+    test_click(camera()*Vector2(550,385))
+    assert(not lane_selection.is_empty())
+    var lane_pivot=lane_selection[1]
+    var handle=lane_handle()
+    test_drag(camera()*handle,camera()*(lane_pivot+(handle-lane_pivot).rotated(PI/2)))
+    assert(absf(segments[0][0].y-segments[0][1].y)<.01)
+    cancel_edit()
+    assert(absf(segments[0][0].x-segments[0][1].x)<.01)
+    for j in 24:
+        var first=InputEventScreenTouch.new()
+        first.pressed=true
+        first.index=j
+        first.position=MID
+        touch_input(first)
+        fit_window()
+        first.pressed=false
+        touch_input(first)
+        assert(fingers.is_empty() and not pinching and not drag and pan_drag==0)
     print("EDIT AND TOUCH OK")
+
+func test_satellite_loop():
+    mode=3
+    begin()
+    var a=Vector2(600,330)
+    var b=a+Vector2(240,0)
+    var c=b+Vector2(0,240)
+    var d=a+Vector2(0,240)
+    pier_click(a+Vector2(24,0))
+    join_pier(a+Vector2(48,0),b)
+    join_pier(b,c)
+    join_pier(c,d)
+    join_pier(d,a)
+    assert(wings.size()==1 and wing_node(wings[0],5)==a)
+    join_pier(a.lerp(d,.5),b.lerp(c,.5))
+    assert(wings.size()==2 and sat_group[wings[1].id]==wings[0].id)
+    assert(build_corridor(a.lerp(b,.5),d.lerp(c,.5)))
+    assert(not build_corridor(d.lerp(c,.5),a.lerp(b,.5)))
+    save_run()
+    load_run()
+    assert(roof_paths.size()==3 and sat_group.size()==2)
+    await shot("satellite_loop")
+    assert(commit([Vector2(260,320),Vector2(410,390),Vector2(410,540)]))
+    activate("relocate")
+    test_click(camera()*Vector2(410,470))
+    var center=lane_selection[1]
+    var h=lane_handle()
+    test_drag(camera()*h,camera()*(center+(h-center).rotated(.7)))
+    assert(segments[0][1]==segments[1][0])
+    assert(absf(segments[1][0].distance_to(segments[1][1])-150)<.01)
+    await shot("lane_angle")
+    finish_edit()
+    var saved_start=segments[0][0]
+    save_run()
+    load_run()
+    assert(segments[0][0]==saved_start and graph.has(saved_start))
+    print("SATELLITE LOOP AND ROTATION OK")
 
 func test_run():
     if "--edit-test" in OS.get_cmdline_user_args():
@@ -5985,6 +6145,8 @@ func test_run():
         get_tree().quit()
         return
     await get_tree().process_frame
+    await test_satellite_loop()
+    home()
     icon_sheet=true
     await shot("icons")
     var capture=get_viewport().get_texture().get_image()
@@ -7047,10 +7209,19 @@ func test_run():
     get_tree().quit()
 
 func pick_object(p):
+    if not lane_selection.is_empty() and p.distance_to(lane_handle())<26/zoom_level:
+        var c=lane_selection[1]
+        var group=lane_selection[0]
+        picked=["turn_lane",group,c,(p-c).angle(),segments.slice(group[0],group[0]+group[1],1,true),lane_angle]
+        gesture=20
+        blocked=false
+        return
+    var had_lane=not lane_selection.is_empty()
+    lane_selection=[]
     picked=[]
     blocked=false
     var b=focus()
-    if not b.is_empty() and p.distance_to(pivot(b)+Vector2.from_angle(angles.get(editing,0.0))*radius_of(b))<maxf(20,23/zoom_level):
+    if not had_lane and not b.is_empty() and p.distance_to(pivot(b)+Vector2.from_angle(angles.get(editing,0.0))*radius_of(b))<maxf(20,23/zoom_level):
         gesture=10
         return
     for w in wings:
@@ -7113,6 +7284,8 @@ func pick_object(p):
             var group=[j,1]
             for entry in undo:
                 if j>=entry[0] and j<entry[0]+entry[1]:group=entry
+            lane_selection=[group,lane_center(group)]
+            lane_angle=-PI*.5-view_angle
             picked=["lane",group,p]
             return
     gesture=-1
@@ -7184,6 +7357,19 @@ func reposition(p):
             plan=previous
             if not valid:return
             sitepos[item]=dest
+        "turn_lane":
+            var c=picked[2]
+            if p.distance_to(c)*zoom_level<12:return
+            var turn=(p-c).angle()-picked[3]
+            var changed=[]
+            for ab in picked[4]:
+                var a=c+(ab[0]-c).rotated(turn)
+                var b=c+(ab[1]-c).rotated(turn)
+                if not WORLD.has_point(a) or not WORLD.has_point(b):return
+                changed.append([a,b])
+            for i in changed.size():segments[item[0]+i]=changed[i]
+            taxi_lines.clear()
+            lane_angle=picked[5]+turn
         "lane":
             var delta=p-picked[2]
             for j in range(item[0],mini(segments.size(),item[0]+item[1])):
@@ -7192,6 +7378,8 @@ func reposition(p):
             for j in range(item[0],mini(segments.size(),item[0]+item[1])):
                 segments[j]=[segments[j][0]+delta,segments[j][1]+delta]
             picked[2]=p
+            taxi_lines.clear()
+            lane_selection[1]+=delta
         "axis":
             var ab=axis(item)
             var a=p-picked[2]
@@ -7205,4 +7393,4 @@ func reposition(p):
                     if pair[0].distance_to(pair[1])<33:return
             axes[item]=[a,b]
     blocked=false
-    refresh_slots()
+    if picked[0] not in ["lane","turn_lane"]:refresh_slots()

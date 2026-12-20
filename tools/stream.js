@@ -8,6 +8,34 @@ if(gameCanvas){
     if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();
   });
 }
+// Keep one canvas through orientation changes. Resize its buffer only after layout settles.
+function configureTouchCanvas(config) {
+ if (!navigator.maxTouchPoints) return;
+ config.canvasResizePolicy=0;
+ const canvas=gameCanvas;
+ canvas.style.cssText+=';width:100vw;height:100vh;touch-action:none';
+ let timer;
+ const cancel=()=>window.miniAirportCancel?.();
+ const resize=()=>{
+   const w=innerWidth,h=innerHeight;
+   if(w<2 || h<2) return;
+   const scale=Math.min(devicePixelRatio||1,2,1920/Math.max(w,h),Math.sqrt(2073600/(w*h)));
+   const width=Math.round(w*scale),height=Math.round(h*scale);
+   if(canvas.width!==width) canvas.width=width;
+   if(canvas.height!==height) canvas.height=height;
+ };
+ const settle=()=>{
+   cancel();
+   clearTimeout(timer);
+   timer=setTimeout(resize,180);
+ };
+ resize();
+ window.addEventListener('resize',settle);
+ window.addEventListener('orientationchange',settle);
+ window.addEventListener('pageshow',settle);
+ document.addEventListener('visibilitychange',settle);
+ canvas.addEventListener('touchcancel',cancel,true);
+}
 const boot=document.createElement('div');
 boot.id='boot';
 boot.innerHTML='<img width="92" height="92" alt=""><div id="loading-message" role="status" aria-live="polite" style="font:500 17px system-ui,sans-serif;letter-spacing:.04em;margin-top:18px">资源正在加载，请稍后</div><div style="margin:14px 0 10px;width:min(260px,62vw);height:6px;background:#dddcd3;border-radius:5px;overflow:hidden"><div id="progress" style="height:100%;width:0;background:#df6144"></div></div><output style="font:500 15px system-ui;font-variant-numeric:tabular-nums">0%</output><button hidden style="margin-top:16px;padding:10px 22px;border-radius:20px;border:none;background:#23374b;color:white">重新加载</button>';

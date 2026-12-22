@@ -159,13 +159,25 @@ var taxi_target=[]
 var home_plane=0.0
 var last_save=0.0
 
+var glass_ui=false
+var classic_ui=false
+var glass_faces={}
+
+func apple_glass(platform,version):
+    if platform not in ["macOS","iOS","iPadOS"]:return false
+    var major=version.get_slice(".",0)
+    return major.is_valid_int() and major.to_int()>=26
+
 func _ready():
+    glass_ui=apple_glass(OS.get_name(),OS.get_version())
+    classic_ui=OS.get_name() in ["iOS","iPadOS"] and not glass_ui
     if OS.has_feature("web") and DisplayServer.is_touchscreen_available():Engine.max_fps=30
     touch_default=DisplayServer.is_touchscreen_available()
     if OS.has_feature("web"):touch_default=JavaScriptBridge.get_interface("navigator").maxTouchPoints>0
     locale_font=load("res://Chinese.ttf")
     pts=JSON.parse_string(FileAccess.get_file_as_string("res://locations.json"))
     check="--validate" in OS.get_cmdline_user_args() and not OS.get_environment("MINI_AIRPORT_VERIFY_DIR").is_empty()
+    if check and "--glass" in OS.get_cmdline_user_args():glass_ui=true
     if check: savefile="user://verify-only.save"
     saved=FileAccess.file_exists(savefile) and not check
     coasts=JSON.parse_string(FileAccess.get_file_as_string("res://coasts.json"))
@@ -700,14 +712,14 @@ func picker():
     for k in 10:
         var p=Vector2(360+k*80,151)
         var locked=mode!=3 and history<300
-        if chosen==k:disk(p,34,INK)
+        if chosen==k:icon_face(p,34,INK)
         for line_pts in skeleton(p,k,18 if k==4 else 23,18 if k==4 else 16):
             stroke(line_pts,LIGHT if chosen==k else (GRAY if locked else INK),6)
         if locked:icon("locked",p+Vector2(20,19),GRAY,.55)
         hits.append([p,35,"shape"+str(k)])
     for i in 3:
         var p=Vector2(638+i*82,232)
-        disk(p,29,SKY if i==spacing else LIGHT)
+        icon_face(p,29,SKY if i==spacing else LIGHT)
         for j in i+2:disk(p+Vector2((j-(i+1)*.5)*11,0),3,LIGHT if i==spacing else INK)
         hits.append([p,30,"space"+str(i)])
 
@@ -1085,7 +1097,7 @@ func edit_ui():
     if not relocating:
         for hall1 in buildings():
             var pin=pivot(hall1)
-            disk(pin,23,CORAL if hall1.id==editing else LIGHT)
+            icon_face(pin,23,CORAL if hall1.id==editing else LIGHT)
             icon("renew",pin,LIGHT if hall1.id==editing else INK)
         edit_actions()
         return
@@ -3952,7 +3964,7 @@ func erase_at(p,preview):
                 refresh_slots()
                 cue("undo")
             return
-    if mode==3:
+    if mode!=1:
         for r in axes.size():
             if not strip_on(r):continue
             var ab=axis(r)
@@ -3961,15 +3973,37 @@ func erase_at(p,preview):
                 line(ab[0],ab[1],Color(CORAL,.62),44)
                 return
             invalidate_taxi()
+            base_dirty=true
+            extension.erase(r)
+            if selected_strip==r:selected_strip=-1
             axes[r]=[]
             if r==0:primary=false
             elif r==1:second=false
             cooldown[r]=0.0
+            # The initial strip is free whenever the map is empty.
+            if mode!=3 and any_strip():permits+=1
+            var fallback=-1
+            for n in axes.size():
+                if strip_on(n):
+                    fallback=n
+                    break
             for a in planes.duplicate():
-                if a.r==r:planes.erase(a)
+                if a.r!=r:continue
+                a.r=fallback if fallback>=0 else 0
+                a.block=0.0
+                if a.phase=="land" and not a.done:
+                    pending+=1
+                    planes.erase(a)
+                elif a.phase in ["out","lineup","fly"]:
+                    a.path=[]
+                    a.phase="hold_exit"
+                    a.remain=.1
+                elif a.phase=="land":
+                    a.phase="queue"
+                    a.g=-1
+                    a.path=[]
             if not any_strip():
                 runway=0
-                pending=0
                 demand=.1
             paused=true
             cue("undo")
@@ -4468,6 +4502,50 @@ func _process(delta):
         idle_secs=0.0
     queue_redraw()
 
+# Generate one transparent lens per tint, independent of map and camera.
+func lens(tint):
+    if glass_faces.has(tint):return glass_faces[tint]
+    var img=Image.create(160,160,false,Image.FORMAT_RGBA8)
+    var clear=tint==LIGHT
+    var base=Color("eef6fd") if clear else Color(tint,1)
+    for y in 160:
+        for x in 160:
+            var v=(Vector2(x,y)-Vector2(79.5,79.5))/68
+            var d=v.length()
+            if d>1.15:continue
+            var shade=Color("142c47")
+            shade.a=.20*(1-smoothstep(.91,1.15,(v-Vector2(.01,.065)).length()))
+            if not glass_ui:
+                var grain=(fposmod(sin(x*12.9898+y*78.233)*43758.5453,1.0)-.5)*.047
+                var frost=Color("f9faf7") if clear else Color(tint,1)
+                frost=frost.lightened(.055-.045*v.y+grain)
+                frost.a=.77 if clear else .88
+                frost=frost.lerp(Color(1,1,1,.88),smoothstep(.938,.99,d)*(.54-.25*v.y))
+                img.set_pixel(x,y,frost.lerp(shade,smoothstep(.98,1.01,d)))
+                continue
+            var c=base.lerp(Color.WHITE,.08+.24*pow(maxf(0,-v.y),2))
+            var edge=smoothstep(.72,1,d)
+            var light=absf(v.dot(Vector2(.55,.835)))
+            c=c.lerp(Color("88cffa") if clear else Color("97e4ff"),edge*.22)
+            c=c.lerp(Color.WHITE,smoothstep(.91,.99,d)*(.19+.78*light))
+            c.a=(.68 if clear else .91)+.08*edge
+            img.set_pixel(x,y,c.lerp(shade,smoothstep(.985,1.015,d)))
+    var face=ImageTexture.create_from_image(img)
+    glass_faces[tint]=face
+    return face
+
+func icon_face(p,r,tint,depth=0):
+    if classic_ui:
+        if depth>0:disk(p+Vector2(0,depth),r+1,SHADE)
+        disk(p,r,tint)
+        return
+    var extent=Vector2.ONE*r*(80.0/68)
+    brush.draw_texture_rect(lens(tint),Rect2(p-extent,extent*2),false)
+    if not glass_ui:return
+    var shift=clampf((pointer.x-p.x)/320,-1,1)*.28
+    brush.draw_arc(p,r*.955,-2.85+shift,-1.33+shift,32,Color(1,1,1,.94),1.6,true)
+    brush.draw_arc(p,r*.91,.36+shift,1.47+shift,24,Color(.87,.97,1,.67),1.25,true)
+
 func disk(p,r,c):brush.draw_circle(p,r,c,true,-1,true)
 func line(a,b,c,w=2.0):brush.draw_line(a,b,c,w,true)
 func stroke(v,c,w=2.0):
@@ -4679,8 +4757,7 @@ func button(p,tag,r=29.0,active=false,action="",locked=false):
     var key=tag if action=="" else action
     hits.append([p,r+4,key])
     var rr=r+2 if pointer.distance_to(p)<r else r
-    disk(p+Vector2(0,3),rr+1,SHADE)
-    disk(p,rr,CORAL if active else LIGHT)
+    icon_face(p,rr,CORAL if active else LIGHT,3)
     icon(tag,p,LIGHT if active else (Color("9fa7a5") if locked else INK),rr/29.0)
     if locked:
         disk(p+Vector2(16,14),10,INK)
@@ -5684,6 +5761,8 @@ func field():
             if touch_build and touch_left_panel:
                 ring(pointer,27,SKY,2)
                 if touch_anchor!=Vector2.INF:disk(camera()*touch_anchor,7,SKY)
+                elif tool in ["strip","taxi"] and touch_rest!=Vector2.INF:
+                    ring(pointer,20,SKY,4,clampf((Time.get_ticks_msec()-rest_since)/260.0,.001,1))
 
 func congestion_rules(y):
     label(Vector2(720,y),["滑行时被前机连续挡住 5 秒，记为 1 架拥堵","Blocked by traffic for 5s while taxiing counts as a jam."][lang],22)
@@ -5728,7 +5807,7 @@ func hud():
     if tool=="hub" and mode==3:
         for j in 3:
             var q=Vector2(640+80*j,130)
-            disk(q,29,SKY if j==hub_kind else LIGHT)
+            icon_face(q,29,SKY if j==hub_kind else LIGHT)
             hub_art(q,j)
             hits.append([q,31,"hut"+str(j)])
     if tool=="transit":
@@ -5754,8 +5833,7 @@ func hud():
         if key=="renew":locked=renew<=0 or buildings().is_empty()
         var available_now=mode==3 or not locked
         if tool==action:ring(q,34,CORAL,4)
-        disk(q+Vector2(0,3),29,SHADE)
-        disk(q,28,Color(INK,.92) if available_now else LIGHT)
+        icon_face(q,28,Color(INK,.92) if available_now else LIGHT,3)
         icon(key,q,LIGHT if available_now else INK)
         hits.append([q,32,action])
     if mode==3 and tool=="layout" and chosen<0:
@@ -5771,7 +5849,7 @@ func hud():
     if tool=="bridge":
         for i in 3:
             var q=Vector2(640+i*80,145)
-            disk(q,30,INK if gate_reach==i else LIGHT)
+            icon_face(q,30,INK if gate_reach==i else LIGHT)
             var col=LIGHT if gate_reach==i else INK
             if i==0:icon("bridge",q,col)
             else:
@@ -5784,7 +5862,7 @@ func hud():
         sat_controls()
         for i in 3:
             var pos=Vector2(640+i*80,145)
-            disk(pos,29,SKY if spacing==i else LIGHT)
+            icon_face(pos,29,SKY if spacing==i else LIGHT)
             for j in i+2:disk(pos+Vector2((j-(i+1)*.5)*11,0),3,LIGHT if i==spacing else INK)
             hits.append([pos,30,"space"+str(i)])
     if tool in ["pad","depot"] and preview_active():
@@ -5829,8 +5907,7 @@ func atlas():
         if index==site:
             ring(q,39+sin(t*3)*3,INK,3)
             disk(q,34,LIGHT)
-        disk(q+Vector2(0,2),28,SHADE)
-        disk(q,28,INK if real else LIGHT)
+        icon_face(q,28,INK if real else LIGHT,2)
         if real:
             icon("plane",q,LIGHT,1.12)
             disk(q+Vector2(20,-20),12,HONEY)
@@ -5964,7 +6041,7 @@ func guide_draw():
     button(Vector2(61,60),"back",28,false,"home")
     for i in GUIDE_TOOLS.size():
         var q=Vector2(500+88*i,812)
-        disk(q,32,CORAL if lesson==i+1 else (INK if lesson>i else LIGHT))
+        icon_face(q,32,CORAL if lesson==i+1 else (INK if lesson>i else LIGHT))
         icon(GUIDE_TOOLS[i],q,LIGHT if lesson>=i+1 else GRAY)
     var pts=guide_target()
     if pts.is_empty():
@@ -6066,7 +6143,7 @@ func _draw():
             for i in 4:
                 var q=Vector2(330+i*260,415)
                 var col=[Color("d59431"),CORAL,SKY,Color("735eb0")][i]
-                disk(q,92+(4 if hover.distance_to(q)<95 else 0),col if mode==i else LIGHT)
+                icon_face(q,92+(4 if hover.distance_to(q)<95 else 0),col if mode==i else LIGHT)
                 if mode==i:ring(q,106,col,3)
                 icon(MODES[i],q,LIGHT if mode==i else col,3)
                 hits.append([q,105,"mode"+str(i)])
@@ -6383,6 +6460,55 @@ func test_edit_controls():
     activate("input_swap")
     assert(drag_controls())
     activate("input_swap")
+    mode=0
+    begin()
+    areas.clear()
+    touch_default=true
+    for kind in ["strip","taxi"]:
+        for step in 3:
+            hits=[[Vector2(798,BOTTOM),32,kind]]
+            var down=InputEventScreenTouch.new()
+            down.position=hits[0][0]
+            down.pressed=true
+            game_input(down)
+            touch_time-=550
+            check_touch_hold()
+            var motion=InputEventScreenDrag.new()
+            motion.position=camera()*Vector2(410,320)
+            game_input(motion)
+            assert(sketch.is_empty() and draw_path.is_empty())
+            if step>0:
+                rest_since-=300
+                check_touch_hold()
+            if step==2:
+                motion.position=camera()*(Vector2(940,320) if kind=="strip" else Vector2(410,480))
+                game_input(motion)
+            down.position=motion.position
+            down.pressed=false
+            game_input(down)
+            if kind=="strip":assert(any_strip()==(step==2))
+            else:assert(segments.is_empty()==(step!=2))
+    assert(axis(0)[0]==Vector2(410,320) and axis(0)[1]==Vector2(940,320))
+    activate("relocate")
+    test_drag(camera()*Vector2(650,320),camera()*Vector2(650,280))
+    finish_edit()
+    assert(axis(0)[0].y==280)
+    erase_at(Vector2(650,280),false)
+    assert(not any_strip() and permits==0)
+    activate("strip")
+    runway_drag(Vector2(350,230))
+    finish_strip(Vector2(940,230))
+    assert(any_strip() and permits==0)
+    permits=1
+    activate("strip")
+    runway_drag(Vector2(350,130))
+    finish_strip(Vector2(940,130))
+    assert(second and permits==0)
+    erase_at(Vector2(650,230),false)
+    assert(second and not primary and permits==1)
+    mode=1
+    erase_at(Vector2(650,130),false)
+    assert(second)
     print("EDIT AND TOUCH OK")
 
 func test_satellite_loop():
@@ -6423,6 +6549,11 @@ func test_satellite_loop():
     print("SATELLITE LOOP AND ROTATION OK")
 
 func test_run():
+    for platform in ["macOS","iOS","iPadOS"]:
+        assert(apple_glass(platform,"26.0") and apple_glass(platform,"27.1.3"))
+        assert(not apple_glass(platform,"25.9") and not apple_glass(platform,""))
+    for platform in ["Android","Windows","Linux","Web"]:
+        assert(not apple_glass(platform,"26.0"))
     if "--edit-test" in OS.get_cmdline_user_args():
         test_edit_controls()
         get_tree().quit()
@@ -7907,8 +8038,8 @@ func check_touch_hold():
         touch_anchor=hover
         if tool=="pier":pier_origin=hover
         if tool=="taxi":
-            drag_from=hover
-            taxi_samples=[hover]
+            drag_from=taxi_snap(hover)
+            taxi_samples=[drag_from]
         cue("ping")
         queue_redraw()
 
@@ -7922,7 +8053,9 @@ func drag_preview(pos):
     if touch_rest==Vector2.INF or pos.distance_to(touch_rest)>14:
         touch_rest=pos
         rest_since=Time.get_ticks_msec()
-    var dir=Vector2.RIGHT.rotated(-view_angle)
+    if tool in ["strip","taxi"] and touch_anchor==Vector2.INF:
+        queue_redraw()
+        return
     if tool=="pier" and touch_anchor==Vector2.INF and corridor:
         var edge=edge_near(hover,45)
         if not edge.is_empty():
@@ -7935,10 +8068,9 @@ func drag_preview(pos):
                 if not strip_on(j):
                     edit_strip=j
                     break
-        sketch=[hover-dir*240,hover+dir*240,false] if touch_anchor==Vector2.INF or hover.distance_to(touch_anchor)<12 else [touch_anchor,hover,false]
+        sketch=[touch_anchor,hover,false] if hover.distance_to(touch_anchor)>3 else []
     if tool=="taxi":
-        if touch_anchor==Vector2.INF or hover.distance_to(touch_anchor)<6:draw_path=[hover-dir*48,hover+dir*48]
-        else:draw_path=taxi_stroke(hover)
+        draw_path=taxi_stroke(hover) if hover.distance_to(touch_anchor)>6 else []
     queue_redraw()
 
 func drop_build(pos):
@@ -7946,6 +8078,9 @@ func drop_build(pos):
     if not touch_left_panel:return
     for h in hits:
         if pos.distance_to(h[0])<=h[1]:return
+    if tool in ["strip","taxi"]:
+        if touch_anchor==Vector2.INF or touch_anchor.distance_to(hover)<8:return
+        if tool=="strip" and sketch.is_empty():return
     match tool:
         "layout":layout_click(hover)
         "bridge":bridge_click(hover)
@@ -7987,7 +8122,7 @@ func touch_construction(e):
     check_touch_hold()
     if e is InputEventScreenDrag:
         fingers[e.index]=e.position
-        if not touch_build and not touch_invalid and touch_key in ["pad","depot","bridge","strip","parallel","layout"] and touch_start.distance_to(e.position)>12:
+        if not touch_build and not touch_invalid and touch_key in ["pad","depot","bridge","layout"] and touch_start.distance_to(e.position)>12:
             touch_time-=500
             check_touch_hold()
         if touch_build:drag_preview(e.position)

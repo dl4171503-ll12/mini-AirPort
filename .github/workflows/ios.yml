@@ -1,0 +1,39 @@
+name: Mini Airport iOS ARM64
+on:
+  push:
+    branches: [mobile-0511]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and iOS template
+        run: |
+          set -eu
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          curl --retry 3 -fLsS "$base/Godot_v4.7.2-stable_macos.universal.zip" -o engine.zip
+          unzip -q engine.zip
+          curl --retry 3 -fLsS "$base/Godot_v4.7.2-stable_export_templates.tpz" -o export.zip
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"
+          unzip -jq export.zip templates/ios.zip templates/version.txt -d "$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"
+      - name: Build unsigned device app
+        run: |
+          set -eu
+          mkdir output
+          godot="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$godot" --headless --path Airfield --import
+          "$godot" --headless --path Airfield --export-release iOS "$PWD/output/MiniAirport.ipa"
+          cd output
+          xcodebuild -project MiniAirport.xcodeproj -scheme MiniAirport -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=14.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/Payload" build -quiet
+          app=Payload/MiniAirport.app
+          test -f "$app/MiniAirport"
+          xcrun vtool -show-build "$app/MiniAirport"
+          ditto -c -k --keepParent Payload ../MiniAirport-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64
+          path: MiniAirport-unsigned.ipa
+          retention-days: 2

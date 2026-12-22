@@ -1,5 +1,6 @@
 extends Node
-const BUILD=513
+const BUILD=514
+const BUILTIN_DATA="d603dd53b67bf5315907f93346532bec1aa29ab531676fca224198fc5b662c80"
 const ABI=1
 const HOST="https://dl4171503-ll12.github.io/mini-AirPort/"
 const RELEASE="https://github.com/dl4171503-ll12/mini-AirPort/releases/latest"
@@ -79,8 +80,8 @@ func restore():
         if v.abi!=ABI:
             status="update"
             continue
-        var maps=open_data(v)
-        if maps==null:
+        var maps=null if v.data==BUILTIN_DATA else open_data(v)
+        if maps==null and v.data!=BUILTIN_DATA:
             status="update"
             continue
         archive=maps
@@ -106,7 +107,9 @@ func texture(name):
 
 func fetch(name,limit):
     var http=HTTPRequest.new()
-    http.timeout=25 if limit>65536 else 9
+    http.use_threads=not OS.has_feature("web")
+    http.download_chunk_size=131072
+    http.timeout=60 if limit>65536 else 15
     http.body_size_limit=limit
     add_child(http)
     var bytes=PackedByteArray()
@@ -138,8 +141,23 @@ func download(v,kind):
             if not name.ends_with("-desktop.pck"):continue
             if FileAccess.get_sha256(storage+name)==v.desktop:
                 return store_file(path(v,kind),FileAccess.get_file_as_bytes(storage+name))
-    var bytes=await fetch(v[kind]+".bin",16777216)
-    return not bytes.is_empty() and digest(bytes)==v[kind] and store_file(path(v,kind),bytes)
+    var parts=v.get("parts",{}).get(kind,[])
+    if parts.is_empty():
+        var full=await fetch(v[kind]+".bin",16777216)
+        return not full.is_empty() and digest(full)==v[kind] and store_file(path(v,kind),full)
+    var packed=PackedByteArray()
+    for hash in parts:
+        var cache=storage+hash+".block"
+        if not FileAccess.file_exists(cache) or FileAccess.get_sha256(cache)!=hash:
+            for attempt in 3:
+                var bytes=await fetch(hash+".block",262144)
+                if not bytes.is_empty() and digest(bytes)==hash and store_file(cache,bytes):break
+                if attempt==2:return false
+        packed.append_array(FileAccess.get_file_as_bytes(cache))
+        if packed.size()>16777216:return false
+    if digest(packed)!=v[kind] or not store_file(path(v,kind),packed):return false
+    for hash in parts:DirAccess.remove_absolute(storage+hash+".block")
+    return true
 
 func sync_now():
     if busy or status=="restart":return
@@ -151,9 +169,9 @@ func sync_now():
         latest=int(v.build)
         status="update"
         if DirAccess.make_dir_recursive_absolute(storage)==OK:
-            if v.abi==ABI and await download(v,"data"):
-                var maps=open_data(v)
-                if maps!=null:
+            if v.abi==ABI and (v.data==BUILTIN_DATA or await download(v,"data")):
+                var maps=null if v.data==BUILTIN_DATA else open_data(v)
+                if maps!=null or v.data==BUILTIN_DATA:
                     if desktop and v.code>BUILD:
                         if await download(v,"desktop"):status="restart" if v.code>active else ""
                     elif v.code<=active:status=""

@@ -33,6 +33,10 @@ with zipfile.ZipFile(buf,'w') as z:
             raw=json.dumps(json.loads(raw),ensure_ascii=False,separators=(',',':')).encode()
         z.writestr(zipfile.ZipInfo(name),raw)
 doc=dict(build=revision,code=code,abi=abi,data=put(buf.getvalue()),desktop=put(args.pack.read_bytes()))
+doc["parts"]={}
+for kind in ("desktop","data"):
+    content=(out/(doc[kind]+".bin")).read_bytes()
+    doc["parts"][kind]=[hashlib.sha256(content[i:i+163840]).hexdigest() for i in range(0,len(content),163840)]
 body=json.dumps(doc,sort_keys=True,separators=(',',':'))
 sig=key.sign(body.encode(),padding.PKCS1v15(),hashes.SHA256())
 (out/'latest.json').write_text(json.dumps(dict(body=body,signature=base64.b64encode(sig).decode())),encoding='utf8')

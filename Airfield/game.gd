@@ -5977,6 +5977,7 @@ func menu():
         box(1000,32,385,68,34,CORAL)
         label(Vector2(1192,66),["请更新游戏","Update required"][lang],26,LIGHT)
         areas.append([Rect2(1000,32,385,68),"update_game"])
+        button(Vector2(945,65),"reset",26,false,"sync_now")
     elif updater.status=="restart":
         label(Vector2(1192,66),["重启游戏完成更新","Restart to update"][lang],24)
     else:

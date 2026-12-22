@@ -175,12 +175,12 @@ func _ready():
     touch_default=DisplayServer.is_touchscreen_available()
     if OS.has_feature("web"):touch_default=JavaScriptBridge.get_interface("navigator").maxTouchPoints>0
     locale_font=load("res://Chinese.ttf")
-    pts=JSON.parse_string(FileAccess.get_file_as_string("res://locations.json"))
+    pts=JSON.parse_string(get_parent().data_text("locations.json"))
     check="--validate" in OS.get_cmdline_user_args() and not OS.get_environment("MINI_AIRPORT_VERIFY_DIR").is_empty()
     if check and "--glass" in OS.get_cmdline_user_args():glass_ui=true
     if check: savefile="user://verify-only.save"
     saved=FileAccess.file_exists(savefile) and not check
-    coasts=JSON.parse_string(FileAccess.get_file_as_string("res://coasts.json"))
+    coasts=JSON.parse_string(get_parent().data_text("coasts.json"))
     if not check and cfg.load("user://options.cfg")==OK:
         lang=cfg.get_value("ui","lang",0)
         alternate_input=cfg.get_value("ui","alternate_input",false)
@@ -401,13 +401,19 @@ func reset():
     flash_timer=0.0
     hits.clear()
 
+func reload_maps():
+    pts=JSON.parse_string(get_parent().data_text("locations.json"))
+    coasts=JSON.parse_string(get_parent().data_text("coasts.json"))
+    set_site(site)
+    base_dirty=true
+
 func set_site(n):
     site=n
     city=int(n/5)
-    fieldtex=load("res://field%d.png"%n)
+    fieldtex=get_parent().texture("field%d.png"%n)
     land=fieldtex.get_image()
-    if coastal():bay=load("res://bay%d.png"%site)
-    maptex=load("res://map%d.png"%city)
+    if coastal():bay=get_parent().texture("bay%d.png"%site)
+    maptex=get_parent().texture("map%d.png"%city)
 
 func home():
     delete_path=""
@@ -3537,6 +3543,12 @@ func delete_slot():
     areas.clear()
 
 func activate(key):
+    if key=="update_game":
+        get_parent().update_link()
+        return
+    if key=="sync_now":
+        get_parent().sync_now()
+        return
     if key.begins_with("forget") and screen=="archive" and not revision_page:
         delete_path=files[int(key.substr(6))]
         hits.clear()
@@ -5958,6 +5970,17 @@ func choice(y,txt,key,primary=false):
     label(Vector2(720,y),txt,29,LIGHT if primary else INK)
 
 func menu():
+    var updater=get_parent()
+    if updater.busy:
+        ring(Vector2(1320,70),19,SKY,3,.7)
+    elif updater.status=="update":
+        box(1000,32,385,68,34,CORAL)
+        label(Vector2(1192,66),["请更新游戏","Update required"][lang],26,LIGHT)
+        areas.append([Rect2(1000,32,385,68),"update_game"])
+    elif updater.status=="restart":
+        label(Vector2(1192,66),["重启游戏完成更新","Restart to update"][lang],24)
+    else:
+        button(Vector2(1360,60),"reset",26,false,"sync_now")
     var pos=Vector2(720,196+4*sin(t))
     for s in [-1,1]:
         var path=Curve2D.new()

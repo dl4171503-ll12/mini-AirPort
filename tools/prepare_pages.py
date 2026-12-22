@@ -36,6 +36,7 @@ def pack(local=False):
 
 if __name__=='__main__':
     import shutil
+    shutil.copytree("updates",out/"updates",dirs_exist_ok=True)
     for f in web.iterdir():
         if f.is_file():shutil.copy2(f,out/f.name)
     (out/'game.html').write_text(pack(),encoding='utf8')

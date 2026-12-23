@@ -107,6 +107,8 @@ func texture(name):
 
 func fetch(name,limit):
     var http=HTTPRequest.new()
+    # Browser fetch already decodes the HTTP response body.
+    http.accept_gzip=not OS.has_feature("web")
     http.use_threads=not OS.has_feature("web")
     http.download_chunk_size=131072
     http.timeout=60 if limit>65536 else 15

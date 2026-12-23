@@ -264,6 +264,7 @@ func notice(key,noise="ping"):
     cue(noise)
 
 func reset():
+    strip_start=Vector2.INF
     relocating=false
     move_backup={}
     picked=[]
@@ -2133,6 +2134,7 @@ func commit(path):
     return true
 
 var axes=[[],[]]
+var strip_start=Vector2.INF
 var sketch=[]
 var edit_strip=-1
 func any_strip():
@@ -2184,7 +2186,7 @@ func runway_drag(p):
         sketch[1]=extension_tip(p)
         base_dirty=true
         return
-    var best=32
+    var best=32 if mode==3 else 0
     edit_strip=-1
     for r in axes.size():
         if not strip_on(r):continue
@@ -2212,6 +2214,12 @@ func extension_tip(p):
     var budget=strip_balance(edit_strip)
     return old+direction*clampf(amount,0,budget[side])
 
+func strip_tip(p):
+    if tool=="stretch":return extension_tip(p)
+    if mode==3 or sketch.is_empty():return p
+    var a=sketch[0]
+    return a+(p-a).limit_length(720.0)
+
 func runway_ok():
     if tool=="stretch":
         if edit_strip<0 or sketch.is_empty():return false
@@ -2219,7 +2227,7 @@ func runway_ok():
         if sketch[1].distance_to(axis(edit_strip)[0 if sketch[2] else 1])<1:return false
     elif mode!=3 and any_strip() and tool!="runway" and (strip_on(edit_strip) or permits<=0):return false
     if sketch.size()!=3 or sketch[0].distance_to(sketch[1])<144:return false
-    if mode!=3 and tool!="stretch" and sketch[0].distance_to(sketch[1])>720:return false
+    if mode!=3 and tool!="stretch" and sketch[0].distance_to(sketch[1])>720.001:return false
     for p in [sketch[0],sketch[1]]:
         if not WORLD.grow(-26).has_point(p):return false
     for r in axes.size():
@@ -2239,7 +2247,7 @@ func runway_ok():
     return true
 
 func finish_strip(p):
-    sketch[1]=extension_tip(p) if tool=="stretch" else p
+    sketch[1]=strip_tip(p)
     if tool=="stretch" and sketch[1].distance_to(axis(edit_strip)[0 if sketch[2] else 1])<1:
         sketch=[]
         edit_strip=-1
@@ -3502,6 +3510,7 @@ func load_run(recovered={}):
     update_camera()
 
 func cancel_pointer(_args=null):
+    strip_start=Vector2.INF
     mouse_contact=false
     clear_touch_build()
     end_road()
@@ -3543,6 +3552,7 @@ func delete_slot():
     areas.clear()
 
 func activate(key):
+    strip_start=Vector2.INF
     if key=="update_game":
         get_parent().update_link()
         return
@@ -4133,7 +4143,8 @@ func press(p):
         return
     if tool=="" and road_press(p):return
     if tool in ["strip","stretch"]:
-        runway_drag(p)
+        runway_drag(strip_start if tool=="strip" and strip_start!=Vector2.INF else p)
+        strip_start=Vector2.INF
         return
     if tool in ["pad","depot"]:
         support_click(p.snapped(Vector2(6,6)))
@@ -4231,7 +4242,7 @@ func update_camera():
     var margin=(camera_extent()/zoom_level).min(WORLD.size*.5)
     eye=eye.clamp(WORLD.position+margin,WORLD.end-margin)
     hover=world_pos(pointer)
-    if not sketch.is_empty():sketch[1]=extension_tip(hover) if tool=="stretch" else hover
+    if not sketch.is_empty():sketch[1]=strip_tip(hover)
     if drag:draw_path=taxi_stroke(hover)
     queue_redraw()
 
@@ -4286,7 +4297,6 @@ func touch_input(e):
         else:
             fingers.erase(e.index)
             if not pinching and not touch_pan and not e.canceled:
-                if not touch_active and touch_map_drag_only(touch_start):return
                 if not touch_active:touch_mouse(touch_start,true)
                 touch_mouse(e.position,false)
             touch_active=false
@@ -4307,6 +4317,11 @@ func touch_input(e):
         return
     if not touch_active and not touch_pan:
         if touch_start.distance_to(e.position)<9:return
+        if touch_start.distance_to(e.position)<28:
+            for h in hits:
+                if touch_start.distance_to(h[0])<=h[1]:return
+            for a in areas:
+                if a[0].has_point(touch_start):return
         touch_pan=editable() and tool=="" and Time.get_ticks_msec()-touch_time<330
         if touch_map_drag_only(touch_start) and tool not in ["pier","strip","taxi"]:touch_pan=true
         if not touch_pan:
@@ -4365,9 +4380,9 @@ func queue_checkpoint():
 
 func _input(event):
     if event is InputEventScreenTouch or event is InputEventMouse:
-        touch_pointer=drag_controls()
+        touch_pointer=drag_controls() and (event is InputEventScreenTouch or alternate_input)
     # Trackpads generally send mouse events. Convert only the primary build gesture.
-    if drag_controls() and event is InputEventMouse:
+    if alternate_input and drag_controls() and event is InputEventMouse:
         if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and (mouse_contact or (editable() and event.pressed and not event.shift_pressed and tool!="geometry")):
             mouse_contact=event.pressed
             var contact=InputEventScreenTouch.new()
@@ -4392,6 +4407,7 @@ func _input(event):
 
 func game_input(event):
     if screen=="play" and not gifts.is_empty() and not lose:
+        if not fingers.is_empty() or mouse_contact or drag:cancel_pointer()
         if (event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed) or (event is InputEventScreenTouch and event.pressed):
             for a in areas:
                 if a[0].has_point(event.position):
@@ -4408,6 +4424,7 @@ func game_input(event):
     if handle_view(event):return
     if event is InputEventKey and event.pressed and not event.echo:
         if event.keycode==KEY_ESCAPE:
+            strip_start=Vector2.INF
             sketch=[]
             if tool=="geometry":
                 cancel_edit()
@@ -4428,12 +4445,13 @@ func game_input(event):
         hover=world_pos(event.position)
         if gesture>=0 and (gesture!=10 or pointer.distance_to(gesture_start)>3):twist(pointer if gesture==11 else hover)
         if bending:road_move(hover)
-        if not sketch.is_empty():sketch[1]=extension_tip(hover) if tool=="stretch" else hover
+        if not sketch.is_empty():sketch[1]=strip_tip(hover)
         if dragging_hall:
             shift=clampf(snappedf(hover.x-720,24),-120,minf(120,368-terminal*72))
         if drag:draw_path=taxi_stroke(hover)
     if event is InputEventMouseButton:
         if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+            strip_start=Vector2.INF
             end_road()
             pier_origin=Vector2.INF
             if tool=="geometry":cancel_edit()
@@ -4464,7 +4482,14 @@ func game_input(event):
         elif gesture>=0:
             if gesture==11 or event.position.distance_to(gesture_start)>3:twist(event.position if gesture==11 else world_pos(event.position))
             gesture=-1
-        elif not sketch.is_empty():finish_strip(world_pos(event.position))
+        elif not sketch.is_empty():
+            var end=world_pos(event.position)
+            if tool=="strip" and not strip_on(edit_strip) and end.distance_to(sketch[0])*zoom_level<9:
+                strip_start=sketch[0]
+                sketch=[]
+                edit_strip=-1
+                cue("ping")
+            else:finish_strip(end)
         elif dragging_hall:
             dragging_hall=false
             cue("ramp")
@@ -5844,7 +5869,7 @@ func hud():
         if key=="taxi":locked=mode in [1,2] and stock<=0
         if key=="renew":locked=renew<=0 or buildings().is_empty()
         var available_now=mode==3 or not locked
-        if tool==action:ring(q,34,CORAL,4)
+        if tool==action:ring(q,34,SKY,5)
         icon_face(q,28,Color(INK,.92) if available_now else LIGHT,3)
         icon(key,q,LIGHT if available_now else INK)
         hits.append([q,32,action])
@@ -5886,10 +5911,17 @@ func hud():
     if tool=="runway":
         button(Vector2(758,752),"extend",29,false,"",length_tokens+legacy_tokens<=0 and extension.is_empty())
         button(Vector2(836,752),"parallel",29,false,"",permits<=0)
-    if manual_start and paused:
+    if tool=="strip" and strip_start!=Vector2.INF:
+        var anchor=camera()*strip_start
+        disk(anchor,8,SKY)
+        ring(anchor,15,SKY,2)
+        if not touch_pointer and pointer.distance_to(anchor)>12:
+            var target=pointer if mode==3 else anchor+(pointer-anchor).limit_length(720*zoom_level)
+            dashed(anchor,target,SKY,3,10)
+    if manual_start and paused and tool=="":
         var next=798 if not any_strip() else (564 if buildings().is_empty() else (408 if segments.is_empty() else (486 if gates.is_empty() and stand_count==0 else 0)))
         if next:ring(Vector2(next,BOTTOM),34+2*sin(t*4),CORAL,3)
-    elif mode==3:
+    elif mode==3 and tool=="":
         if buildings().is_empty():ring(Vector2(564,BOTTOM),32,CORAL,3)
         if not primary:ring(Vector2(798,BOTTOM),32,CORAL,3)
     box(655,14,130,84,28,LIGHT)
@@ -6533,6 +6565,23 @@ func test_edit_controls():
     mode=1
     erase_at(Vector2(650,130),false)
     assert(second)
+    mode=0
+    begin()
+    hits.clear()
+    areas.clear()
+    activate("strip")
+    test_click(camera()*Vector2(240,300))
+    assert(not any_strip() and strip_start!=Vector2.INF)
+    test_click(camera()*Vector2(1200,300))
+    assert(any_strip() and axis(0)[1]==Vector2(960,300))
+    activate("layout")
+    var tap=InputEventScreenTouch.new()
+    tap.position=camera()*Vector2(720,580)
+    tap.pressed=true
+    game_input(tap)
+    tap.pressed=false
+    game_input(tap)
+    assert(buildings().size()==1)
     print("EDIT AND TOUCH OK")
 
 func test_satellite_loop():
@@ -6691,7 +6740,9 @@ func test_run():
     begin()
     activate("strip")
     test_drag(Vector2(144,320),Vector2(1104,320))
-    assert(not primary)
+    assert(primary and axis(0)[1]==Vector2(864,320))
+    begin()
+    activate("strip")
     test_drag(Vector2(360,320),Vector2(1080,320))
     activate("strip")
     assert(tool!="strip" and not second)
@@ -8051,6 +8102,7 @@ func check_touch_hold():
             if tool!=action:
                 touch_invalid=true
                 return
+        strip_start=Vector2.INF
         touch_build=true
         paused=true
         cue("ping")
@@ -8093,6 +8145,7 @@ func drag_preview(pos):
                     edit_strip=j
                     break
         sketch=[touch_anchor,hover,false] if hover.distance_to(touch_anchor)>3 else []
+        if not sketch.is_empty():sketch[1]=strip_tip(hover)
     if tool=="taxi":
         draw_path=taxi_stroke(hover) if hover.distance_to(touch_anchor)>6 else []
     queue_redraw()
@@ -8103,7 +8156,16 @@ func drop_build(pos):
     for h in hits:
         if pos.distance_to(h[0])<=h[1]:return
     if tool in ["strip","taxi"]:
-        if touch_anchor==Vector2.INF or touch_anchor.distance_to(hover)<8:return
+        if touch_anchor==Vector2.INF or touch_anchor.distance_to(hover)<8:
+            if tool=="strip":
+                strip_start=hover
+                old_tool="strip"
+                old_pause=true
+                cue("ping")
+            elif tool=="taxi":
+                old_tool="taxi"
+                old_pause=true
+            return
         if tool=="strip" and sketch.is_empty():return
     match tool:
         "layout":layout_click(hover)
@@ -8131,7 +8193,7 @@ func touch_construction(e):
         if not fingers.is_empty():
             clear_touch_build()
             return false
-        if not editable() or tool=="geometry":return false
+        if not editable() or tool=="geometry" or pinching:return false
         for h in hits:
             if e.position.distance_to(h[0])>h[1]:continue
             var k=h[2]
@@ -8156,6 +8218,15 @@ func touch_construction(e):
         fingers.erase(e.index)
         var tapped=not touch_build and not touch_invalid and touch_start.distance_to(e.position)<22
         if touch_build and touch_left_panel:drop_build(e.position)
+        elif touch_build and e.position.distance_to(touch_start)<22:
+            old_tool=tool
+            old_choice=chosen
+            old_corridor=corridor
+            old_spacing=spacing
+            old_taxi=straight_taxi
+            old_gate_reach=gate_reach
+            old_hub=hub_kind
+            old_pause=true
         clear_touch_build()
         if tapped:
             touch_mouse(touch_start,true)

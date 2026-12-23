@@ -13,7 +13,7 @@
 
 ![五星航站楼的机位布置](docs/dense.png)
 
-首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.14 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
+首次加载需要下载约 12 MB 资源。网络慢时可[下载与网页版同步的离线包](https://dl4171503-ll12.github.io/mini-AirPort/MiniAirport-Offline.zip)，解压后用 Edge 或 Chrome 打开 MiniAirport-Offline.html。也可在在线加载页点「载入离线网页」，选择同版本 HTML 文件。网页版和下方 v0.5.15 桌面版均从空地开局。「新建游戏」固定在首位，进入空地就会创建独立存档。「继续存档」恢复上次进度，旧机场可从「存档」打开。
 
 ## 廊桥优先和拥堵判定
 
@@ -44,6 +44,7 @@
 - 选跑道，再点双向箭头。点跑道选中，点外侧虚线上的目标位置，或从端点沿跑道轴线向外拖。每次额度两端各可增加原长的四分之一，回拖不计。拖过一个额度的长度可连续使用多次。剩余端长绑定原跑道，未用的次数可以留给其他跑道。
 - 300 分起拿到新楼额度就能选全部模板。道路、滑行道、机位和廊桥不阻挡楼体。相贴会自动连廊，楼体和跑道不能重叠。星形按钮用于升级旧楼，第一次翻新，后续扩建。
 - 点保存右边的圆箭头进入位置编辑。拖动楼体移动，拖蓝色旋转柄调整朝向，拖金色端点改变指廊方向和长度。点右上角勾确认，点左上角返回撤销本次调整。编辑不消耗升级机会。
+- 选中工具时显示蓝圈。点跑道后可拖线，也可以点两次确定起终点。运营模式拖过最大长度时会自动停在上限。触控放置建筑时，支持点选后点地图或长按拖放。
 - 设置里的模式滑块关闭时使用设备默认操作。触屏设备默认用手指拖放，电脑默认用键鼠点选。打开滑块切到另一套操作，再关闭即可恢复默认。手指和鼠标图标显示对应方案，设置在本设备保留。
 - 键鼠模式下点开航站楼或登机廊桥面板，点选款式，移动鼠标查看阴影，单击落位。廊桥可选自动、短、长。停机坪点选后单击地图放置，跑道从一端拖到另一端。
 - 触控模式下点开工具面板，在具体形状上按住约半秒。蓝圈走完后保持按住，拖到地图上，松手放置。拖回按钮或加第二根手指取消。停机坪和机库可直接从工具栏拖出。
@@ -81,11 +82,11 @@
 
 | 系统 | 处理器 | 压缩包 |
 | --- | --- | --- |
-| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.14/MiniAirport-Windows-x64.zip) |
-| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.14/MiniAirport-Windows-ARM64.zip) |
-| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.14/MiniAirport-Windows-x86.zip) |
-| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.14/MiniAirport-macOS-Apple-Silicon.zip) |
-| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.14/MiniAirport-macOS-Intel.zip) |
+| Windows | x64，常见 Intel 和 AMD 64 位电脑 | [MiniAirport-Windows-x64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.15/MiniAirport-Windows-x64.zip) |
+| Windows | ARM64，例如 Snapdragon X | [MiniAirport-Windows-ARM64.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.15/MiniAirport-Windows-ARM64.zip) |
+| Windows | x86，32 位 | [MiniAirport-Windows-x86.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.15/MiniAirport-Windows-x86.zip) |
+| macOS | Apple 芯片，M 系列 | [MiniAirport-macOS-Apple-Silicon.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.15/MiniAirport-macOS-Apple-Silicon.zip) |
+| macOS | Intel 64 位 | [MiniAirport-macOS-Intel.zip](https://github.com/dl4171503-ll12/mini-AirPort/releases/download/v0.5.15/MiniAirport-macOS-Intel.zip) |
 
 Windows 可在「设置 → 系统 → 系统信息」中查看系统类型。Mac 可在苹果菜单中选择「关于本机」，查看芯片或处理器。
 
